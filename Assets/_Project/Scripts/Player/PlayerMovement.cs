@@ -49,6 +49,8 @@ public class PlayerMovement : MonoBehaviour
         _jumpAction = InputSystem.actions.FindAction("Player/Jump", true);
     }
 
+    private PlayerWeapons _recoilSource;
+
     private void Update()
     {
         float dt = Time.deltaTime;
@@ -106,6 +108,8 @@ public class PlayerMovement : MonoBehaviour
             step.y -= _slide.GroundGap;
         }
 
+        if (!_recoilSource) _recoilSource = GetComponentInChildren<PlayerWeapons>(true);
+        if (_recoilSource) step += _recoilSource.ConsumeRecoil(dt);
         CollisionFlags flags = _controller.Move(step);
         if ((flags & CollisionFlags.Above) != 0 && _verticalVelocity > 0f)
             _verticalVelocity = 0f;

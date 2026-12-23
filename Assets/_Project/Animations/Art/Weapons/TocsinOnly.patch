@@ -1,0 +1,129 @@
+--- a/Assets/_Project/Scripts/Weapons/PlayerWeapons.cs
++++ b/Assets/_Project/Scripts/Weapons/PlayerWeapons.cs
+@@ -28,4 +28,12 @@
+     [SerializeField,Range(-5,18)] private float _tocsinPitch=8f;
+     [SerializeField,Range(-15,15)] private float _tocsinYaw=-3f;
++    [SerializeField, Range(90,300)] private float _tocsinRpm=178f;
++    private const int Chambers=8;
++    private const int RevolverSlot=1;
++    private Transform _drum;
++    private Quaternion _drumRest;
++    private int _chamber;
++    private bool _queuedShot;
++
+     [Header("Vigil")]
+     [SerializeField] private Vector3 _vigilOffset=new Vector3(.054f,-.06f,.026f);
+@@ -55,8 +63,8 @@
+     private enum State { Equip, Ready, Fire, Reload, Holster }
+     private State _state;
+-    private readonly int[] _capacity = { 2, 6, 24 };
+-    private readonly int[] _ammo = { 2, 6, 24 };
++    private readonly int[] _capacity = { 2, Chambers, 24 };
++    private readonly int[] _ammo = { 2, Chambers, 24 };
+     private readonly int[] _damage = { 10, 70, 24 };
+-    private readonly float[] _interval = { .29f, .38f, .105f };
++    private readonly float[] _interval = { .29f, 60f/178f, .105f };
+     private readonly float[] _reloadTime = { 1.4f, 1.12f, 1.3f };
+     private readonly string[] _labels = { "VESPER", "TOCSIN", "VIGIL" };
+@@ -170,4 +178,6 @@
+         if (_vigil && !(_eyeAds && _aheadAds && _skyAds))
+             Debug.LogWarning("Нет меток ADS. Проверь обновлённый Vigil.fbx и отключи Optimize Game Objects.",this);
++        if (_tocsin && !_drum)
++            Debug.LogWarning("Tocsin: не найден Eclipse. Проверь иерархию модели.",this);
+         SetupView();
+         _wanted=_index;
+@@ -195,4 +205,8 @@
+         Transform eye=null, ahead=null, sky=null;
+         foreach (Transform t in gun.GetComponentsInChildren<Transform>(true)) {
++            if (i==RevolverSlot && t.name=="Eclipse") {
++                _drum=t;
++                _drumRest=t.localRotation;
++            }
+             if (i==2) {
+                 if (t.name=="ADS_Eye") _eyeAds=t;
+@@ -239,4 +253,5 @@
+     private void OnDisable()
+     {
++        _queuedShot=false;
+         if (_flash) _flash.enabled=false;
+         StopAim();
+@@ -281,4 +296,18 @@
+     }
+ 
++    // Apply after SampleAnimation so the FBX cannot overwrite the cylinder.
++    private void AnimateDrum()
++    {
++        if (!_drum || _index!=RevolverSlot) return;
++        float step=360f/Chambers;
++        float angle=_chamber*step;
++        if (_state==State.Fire) {
++            float turn=Mathf.SmoothStep(0f,1f,Mathf.Clamp01(_time/.11f));
++            float settle=Mathf.SmoothStep(0f,1f,Mathf.Clamp01((_time-.11f)/.045f));
++            angle+=step*(turn-1f)+1.8f*(turn-settle);
++        }
++        _drum.localRotation=_drumRest*Quaternion.AngleAxis(angle,Vector3.right);
++    }
++
+     private void LateUpdate()
+     {
+@@ -287,4 +316,5 @@
+         if (!captured || !_lastCaptured) {
+             if (!captured) StopAim();
++            _queuedShot=false;
+             _lastCaptured=captured;
+             if (_flash) _flash.enabled=false;
+@@ -293,4 +323,9 @@
+         _lightTime-=dt; _marker-=dt;
+         float old=_time; _time+=dt;
++        float carry=0f;
++        bool pressed=_fire.WasPressedThisFrame();
++        if (_index==RevolverSlot && _state==State.Fire && pressed &&
++            _ammo[RevolverSlot]>0 && _time>=_interval[RevolverSlot]-.055f)
++            _queuedShot=true;
+         int direction=_next.WasPressedThisFrame()?1:_prev.WasPressedThisFrame()?-1:0;
+         if (direction!=0) {
+@@ -306,5 +341,9 @@
+                 break;
+             case State.Fire:
+-                if (_time>=_interval[_index]) Enter(State.Ready);
++                if (_time>=_interval[_index]) {
++                    if (_index==RevolverSlot && _queuedShot)
++                        carry=Mathf.Clamp(_time-_interval[_index],0f,.033f);
++                    Enter(State.Ready);
++                }
+                 break;
+             case State.Holster:
+@@ -323,5 +362,7 @@
+         if (_state==State.Ready) {
+             bool dual=_index==0 && _alt.WasPressedThisFrame() && _ammo[0]==2;
+-            bool shot=(_index==2?_fire.IsPressed():_fire.WasPressedThisFrame()) || dual;
++            bool shot=(_index==2?_fire.IsPressed():pressed) || dual ||
++                      (_index==RevolverSlot && _queuedShot);
++            _queuedShot=false;
+             if (_wanted!=_index) Enter(State.Holster);
+             else if ((_ammo[_index]==0 && _autoReload) ||
+@@ -332,5 +373,8 @@
+                 if (_customReload) Sound(sound,_vesperReloadVolume);
+                 else Sound(_open,.44f);
+-            } else if (shot && _ammo[_index]>0) Shoot(dual);
++            } else if (shot && _ammo[_index]>0) {
++                Shoot(dual);
++                _time=carry;
++            }
+         }
+         if (_flash) _flash.enabled=_lightTime>0;
+@@ -340,4 +384,8 @@
+     private void Shoot(bool dual)
+     {
++        if (_index==RevolverSlot) {
++            _interval[RevolverSlot]=60f/Mathf.Clamp(_tocsinRpm,90f,300f);
++            _chamber=(_chamber+1)%Chambers;
++        }
+         Enter(State.Fire);_double=dual;
+         _ammo[_index]-=dual?2:1;
+@@ -410,4 +458,5 @@
+         else
+             _takes[_index].SampleAnimation(gun,frame*_takes[_index].length/249f);
++        AnimateDrum();
+         // Right shell stays seated relative to the hinged barrels, including in fallback mode.
+         if (SingleReload && _rightCell) {

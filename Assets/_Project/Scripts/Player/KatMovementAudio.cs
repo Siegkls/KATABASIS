@@ -6,10 +6,14 @@ public sealed class KatMovementAudio : MonoBehaviour
     AudioSource events, scrape, ambience;
     AudioClip dash, jump;
     bool wasDash;
+    bool pausedLast;
+    AudioLowPassFilter slideFilter, ambienceFilter;
     float slideTarget;
     AudioSource Make(bool loop, int priority)
     {
-        var a=gameObject.AddComponent<AudioSource>();
+        var child=new GameObject("Movement Audio " + priority);
+        child.transform.SetParent(transform,false);
+        var a=child.AddComponent<AudioSource>();
         a.playOnAwake=false; a.loop=loop; a.spatialBlend=0;
         a.priority=priority; a.volume=loop?0f:1f;
         return a;
@@ -21,26 +25,31 @@ public sealed class KatMovementAudio : MonoBehaviour
         jump=Resources.Load<AudioClip>("KatAudio/Jump");
         scrape.clip=Resources.Load<AudioClip>("KatAudio/SlideLoop");
         ambience.clip=Resources.Load<AudioClip>("KatAudio/Underworld");
+        // Filters are applied to dedicated child sources, never to weapon audio.
+        slideFilter=scrape.gameObject.AddComponent<AudioLowPassFilter>();
+        slideFilter.cutoffFrequency=1800f;
+        ambienceFilter=ambience.gameObject.AddComponent<AudioLowPassFilter>();
+        ambienceFilter.cutoffFrequency=950f;
     }
     public void Dash(bool active)
     {
-        if(active && !wasDash && dash) events.PlayOneShot(dash,.46f);
+        // Deliberately omit the arcade-like dash cue; motion remains audible through the environment.
         wasDash=active;
     }
-    public void Jump() { if(jump) events.PlayOneShot(jump,.27f); }
+    public void Jump() { /* Landing and footsteps carry the physical movement cues. */ }
     public void Slide(bool active,float speed)
     {
-        slideTarget=active?Mathf.Lerp(.13f,.42f,Mathf.InverseLerp(3,24,speed)):0f;
-        scrape.pitch=Mathf.Lerp(.8f,1.18f,Mathf.InverseLerp(3,24,speed));
+        slideTarget=active?Mathf.Lerp(.035f,.12f,Mathf.InverseLerp(3,24,speed)):0f;
+        scrape.pitch=Mathf.Lerp(.92f,1.06f,Mathf.InverseLerp(3,24,speed));
     }
     void LateUpdate()
     {
         float dt=Time.unscaledDeltaTime;
         bool paused=Time.timeScale<=0f;
-        if(paused) { events.Pause(); scrape.Pause(); ambience.Pause(); return; }
-        events.UnPause(); scrape.UnPause(); ambience.UnPause();
+        if(paused) { if(!pausedLast) { events.Pause(); scrape.Pause(); ambience.Pause(); } pausedLast=true; return; }
+        if(pausedLast) { events.UnPause(); scrape.UnPause(); ambience.UnPause(); pausedLast=false; }
         Fade(scrape,slideTarget,dt,12f);
-        Fade(ambience,.18f,dt,1.4f);
+        Fade(ambience,.045f,dt,.7f);
     }
     static void Fade(AudioSource a,float target,float dt,float rate)
     {
@@ -56,6 +65,6 @@ public sealed class KatMovementAudio : MonoBehaviour
     }
     void OnDestroy()
     {
-        if(events) Destroy(events); if(scrape) Destroy(scrape); if(ambience) Destroy(ambience);
+        if(events) Destroy(events.gameObject); if(scrape) Destroy(scrape.gameObject); if(ambience) Destroy(ambience.gameObject);
     }
 }

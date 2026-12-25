@@ -24,6 +24,7 @@ public class PlayerMovement : MonoBehaviour
     [SerializeField, Min(0.01f)] private float _wallReach = 0.24f;
     [SerializeField] private float _wallPush = 8.5f;
     [SerializeField] private float _wallLift = 8.5f;
+    [SerializeField, Min(1f)] private float _wallHeightMultiplier = 1.4f;
     [SerializeField] private AudioClip _wallSound;
     private Vector3 _lastNormal;
     private float _steerLock;
@@ -95,11 +96,11 @@ public class PlayerMovement : MonoBehaviour
         {
             Vector3 tangent = Vector3.ProjectOnPlane(_horizontalVelocity, normal);
             _horizontalVelocity = normal * _wallPush + Vector3.ClampMagnitude(tangent, 5f);
-            _verticalVelocity = _wallLift;
+            _verticalVelocity = _wallLift * Mathf.Sqrt(_wallHeightMultiplier);
             _lastNormal = normal;
             _steerLock = 0.17f;
             _jumpBufferTimer = _coyoteTimer = 0f;
-            if (_audio && _wallSound) _audio.PlayOneShot(_wallSound, 0.48f);
+            _movementAudio.WallJump();
         }
 
         _verticalVelocity += _gravity * dt;

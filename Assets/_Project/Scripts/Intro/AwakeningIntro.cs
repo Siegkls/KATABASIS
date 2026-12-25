@@ -37,7 +37,7 @@ public sealed class AwakeningIntro : MonoBehaviour
     Collider[] heartColliders;
     bool[] collisionWasOn;
     GameObject seal;
-    AudioSource mechanism, beat;
+    AudioSource mechanism, beat, levelMusicSource;
     AudioClip wake, click, thump;
     readonly List<Behaviour> controls=new List<Behaviour>();
     readonly List<Behaviour> hidden=new List<Behaviour>();
@@ -125,7 +125,7 @@ public sealed class AwakeningIntro : MonoBehaviour
         var source=music.AddComponent<AudioSource>();
         source.playOnAwake=false; source.spatialBlend=0f; source.loop=true;
         source.volume=musicVolume; source.priority=80; source.bypassReverbZones=true;
-        source.clip=clip; source.Play();
+        source.clip=clip; levelMusicSource=source;
     }
 
     static float S(float x,float a,float b) => Mathf.SmoothStep(0,1,Mathf.InverseLerp(a,b,x));
@@ -159,6 +159,7 @@ public sealed class AwakeningIntro : MonoBehaviour
         if(phase==Phase.Wake && time>=9.6f) {
             eye.localPosition=rest;eye.localRotation=restRot;
             phase=Phase.Walk;time=0;Release(controls);
+            if(levelMusicSource) levelMusicSource.Play();
         }
         if(phase==Phase.Walk) {
             var diff=heart.position-eye.position;
@@ -172,6 +173,7 @@ public sealed class AwakeningIntro : MonoBehaviour
                 rest=eye.localPosition;restRot=eye.localRotation;
                 socketStart=heart.position;socketSize=heart.localScale;
                 MoveLock();time=0;phase=Phase.Install;
+                if(levelMusicSource) levelMusicSource.Pause();
             }
         }
         if(phase==Phase.Install && !latched && time>=1.56f) {
@@ -214,6 +216,7 @@ public sealed class AwakeningIntro : MonoBehaviour
         if(phase==Phase.Done) return;
         if(phase==Phase.Walk && eye) { rest=eye.localPosition;restRot=eye.localRotation; }
         phase=Phase.Done;
+        if(levelMusicSource) { levelMusicSource.UnPause(); if(!levelMusicSource.isPlaying) levelMusicSource.Play(); }
         if(!latched && click) { mechanism.Stop();mechanism.PlayOneShot(click); }
         if(heart) heart.gameObject.SetActive(false);
         if(heartLight) heartLight.intensity=0;

@@ -16,6 +16,10 @@ public sealed class AwakeningIntro : MonoBehaviour
     [SerializeField, Range(0,1)] float volume=.8f;
     [SerializeField] UnityEvent onAwakened=new UnityEvent();
 
+    [Header("Музыка уровня")]
+    [SerializeField] AudioClip levelMusic;
+    [SerializeField, Range(0,1)] float musicVolume=.23f;
+
     [Header("Первое оружие")]
     [SerializeField] Transform pistolPickupPoint;
     [SerializeField] float pickupDistancePastBridge=2.5f;
@@ -86,6 +90,7 @@ public sealed class AwakeningIntro : MonoBehaviour
         click=Resources.Load<AudioClip>("KatWake/Lock");
         thump=Resources.Load<AudioClip>("KatWake/Pulse");
         mechanism=Source(); beat=Source();
+        StartLevelMusic();
         if(wake) mechanism.PlayOneShot(wake);
         MoveLock();
         Freeze(eye.GetComponent<PlayerWeapons>(),hidden);
@@ -109,6 +114,18 @@ public sealed class AwakeningIntro : MonoBehaviour
         }
         nextBeat=3.45f;
         started=true;
+    }
+
+    void StartLevelMusic()
+    {
+        var clip=levelMusic ? levelMusic : Resources.Load<AudioClip>("KatMusic/Awakening");
+        if(!clip) { Debug.LogWarning("Awakening music: add Resources/KatMusic/Awakening.mp3",this); return; }
+        var music=new GameObject("Awakening Level Music");
+        UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(music,gameObject.scene);
+        var source=music.AddComponent<AudioSource>();
+        source.playOnAwake=false; source.spatialBlend=0f; source.loop=true;
+        source.volume=musicVolume; source.priority=80; source.bypassReverbZones=true;
+        source.clip=clip; source.Play();
     }
 
     static float S(float x,float a,float b) => Mathf.SmoothStep(0,1,Mathf.InverseLerp(a,b,x));

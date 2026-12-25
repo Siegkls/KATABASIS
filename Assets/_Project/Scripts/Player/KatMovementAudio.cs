@@ -3,7 +3,9 @@ using UnityEngine;
 [DisallowMultipleComponent]
 public sealed class KatMovementAudio : MonoBehaviour
 {
-    AudioSource events, scrape, ambience, wall;
+    AudioSource events, scrape, ambience, wall, metal;
+    float metalTarget;
+    bool wasSlide;
     float wallTime;
     AudioClip dash, jump;
     bool wasDash;
@@ -23,6 +25,11 @@ public sealed class KatMovementAudio : MonoBehaviour
     {
         events=Make(false,100); scrape=Make(true,150); ambience=Make(true,200);
         wall=Make(true,110);
+        metal=Make(true,145);
+        metal.clip=Resources.Load<AudioClip>("KatAudio/SlideLoop");
+        metal.gameObject.AddComponent<AudioHighPassFilter>().cutoffFrequency=1900f;
+        metal.gameObject.AddComponent<AudioLowPassFilter>().cutoffFrequency=5800f;
+        metal.bypassReverbZones=true;
         wall.spatialBlend=.25f;
         wall.dopplerLevel=0f;
         wall.clip=Resources.Load<AudioClip>("KatAudio/SlideLoop");
@@ -54,6 +61,10 @@ public sealed class KatMovementAudio : MonoBehaviour
     }
     public void Slide(bool active,float speed)
     {
+        if(active && !wasSlide && metal.clip) { metal.time=0f; }
+        wasSlide=active;
+        metalTarget=active?Mathf.Lerp(.018f,.065f,Mathf.InverseLerp(3,24,speed)):0f;
+        metal.pitch=Mathf.Lerp(1.12f,1.42f,Mathf.InverseLerp(3,24,speed));
         slideTarget=active?Mathf.Lerp(.035f,.12f,Mathf.InverseLerp(3,24,speed)):0f;
         scrape.pitch=Mathf.Lerp(.92f,1.06f,Mathf.InverseLerp(3,24,speed));
     }
@@ -61,11 +72,12 @@ public sealed class KatMovementAudio : MonoBehaviour
     {
         float dt=Time.unscaledDeltaTime;
         bool paused=Time.timeScale<=0f;
-        if(paused) { if(!pausedLast) { events.Pause(); scrape.Pause(); ambience.Pause(); wall.Pause(); } pausedLast=true; return; }
-        if(pausedLast) { events.UnPause(); scrape.UnPause(); ambience.UnPause(); wall.UnPause(); pausedLast=false; }
+        if(paused) { if(!pausedLast) { events.Pause(); scrape.Pause(); ambience.Pause(); wall.Pause(); metal.Pause(); } pausedLast=true; return; }
+        if(pausedLast) { events.UnPause(); scrape.UnPause(); ambience.UnPause(); wall.UnPause(); metal.UnPause(); pausedLast=false; }
         wallTime=Mathf.Max(0f,wallTime-dt);
         if(wall.isPlaying && wallTime<=0f) Fade(wall,0f,dt,22f);
         Fade(scrape,slideTarget,dt,12f);
+        Fade(metal,metalTarget,dt,18f);
         Fade(ambience,.045f,dt,.7f);
     }
     static void Fade(AudioSource a,float target,float dt,float rate)
@@ -79,11 +91,14 @@ public sealed class KatMovementAudio : MonoBehaviour
     {
         wasDash=false; slideTarget=0; wallTime=0;
         if(wall) wall.Stop();
+        metalTarget=0f; wasSlide=false;
+        if(metal) metal.Stop();
         if(events) events.Stop(); if(scrape) scrape.Stop(); if(ambience) ambience.Stop();
     }
     void OnDestroy()
     {
         if(wall) Destroy(wall.gameObject);
+        if(metal) Destroy(metal.gameObject);
         if(events) Destroy(events.gameObject); if(scrape) Destroy(scrape.gameObject); if(ambience) Destroy(ambience.gameObject);
     }
 }

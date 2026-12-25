@@ -3,7 +3,8 @@ using UnityEngine;
 [DisallowMultipleComponent]
 public sealed class KatMovementAudio : MonoBehaviour
 {
-    AudioSource events, scrape, ambience;
+    AudioSource events, scrape, ambience, wall;
+    float wallTime;
     AudioClip dash, jump;
     bool wasDash;
     bool pausedLast;
@@ -21,6 +22,12 @@ public sealed class KatMovementAudio : MonoBehaviour
     void Awake()
     {
         events=Make(false,100); scrape=Make(true,150); ambience=Make(true,200);
+        wall=Make(true,110);
+        wall.spatialBlend=.25f;
+        wall.dopplerLevel=0f;
+        wall.clip=Resources.Load<AudioClip>("KatAudio/SlideLoop");
+        wall.gameObject.AddComponent<AudioLowPassFilter>().cutoffFrequency=2200f;
+        events.gameObject.AddComponent<AudioLowPassFilter>().cutoffFrequency=1600f;
         dash=Resources.Load<AudioClip>("KatAudio/Dash");
         jump=Resources.Load<AudioClip>("KatAudio/Jump");
         scrape.clip=Resources.Load<AudioClip>("KatAudio/SlideLoop");
@@ -33,10 +40,18 @@ public sealed class KatMovementAudio : MonoBehaviour
     }
     public void Dash(bool active)
     {
-        // Deliberately omit the arcade-like dash cue; motion remains audible through the environment.
+        if(active && !wasDash && dash) { events.pitch=.83f; events.PlayOneShot(dash,.16f); }
         wasDash=active;
     }
-    public void Jump() { /* Landing and footsteps carry the physical movement cues. */ }
+    public void Jump() { if(jump) { events.pitch=Random.Range(.87f,.95f); events.PlayOneShot(jump,.14f); } }
+    public void WallJump() {
+        if(!wall.clip) return;
+        wall.pitch=Random.Range(1.12f,1.24f);
+        wall.volume=.15f;
+        wall.time=0f;
+        wall.Play();
+        wallTime=.09f;
+    }
     public void Slide(bool active,float speed)
     {
         slideTarget=active?Mathf.Lerp(.035f,.12f,Mathf.InverseLerp(3,24,speed)):0f;
@@ -46,8 +61,10 @@ public sealed class KatMovementAudio : MonoBehaviour
     {
         float dt=Time.unscaledDeltaTime;
         bool paused=Time.timeScale<=0f;
-        if(paused) { if(!pausedLast) { events.Pause(); scrape.Pause(); ambience.Pause(); } pausedLast=true; return; }
-        if(pausedLast) { events.UnPause(); scrape.UnPause(); ambience.UnPause(); pausedLast=false; }
+        if(paused) { if(!pausedLast) { events.Pause(); scrape.Pause(); ambience.Pause(); wall.Pause(); } pausedLast=true; return; }
+        if(pausedLast) { events.UnPause(); scrape.UnPause(); ambience.UnPause(); wall.UnPause(); pausedLast=false; }
+        wallTime=Mathf.Max(0f,wallTime-dt);
+        if(wall.isPlaying && wallTime<=0f) Fade(wall,0f,dt,22f);
         Fade(scrape,slideTarget,dt,12f);
         Fade(ambience,.045f,dt,.7f);
     }
@@ -60,11 +77,13 @@ public sealed class KatMovementAudio : MonoBehaviour
     }
     void OnDisable()
     {
-        wasDash=false; slideTarget=0;
+        wasDash=false; slideTarget=0; wallTime=0;
+        if(wall) wall.Stop();
         if(events) events.Stop(); if(scrape) scrape.Stop(); if(ambience) ambience.Stop();
     }
     void OnDestroy()
     {
+        if(wall) Destroy(wall.gameObject);
         if(events) Destroy(events.gameObject); if(scrape) Destroy(scrape.gameObject); if(ambience) Destroy(ambience.gameObject);
     }
 }

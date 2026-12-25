@@ -18,6 +18,7 @@ public class PlayerMovement : MonoBehaviour
     [SerializeField] private float _coyoteTime = 0.1f;
     [SerializeField] private float _jumpBufferTime = 0.12f;
     [SerializeField] private float _slideJumpMultiplier = 1.1f;
+    [SerializeField] private float _movementSpeedScale = .85f;
 
     [Header("Прыжок от стены")]
     [SerializeField] private LayerMask _wallMask = ~0;
@@ -83,7 +84,7 @@ public class PlayerMovement : MonoBehaviour
         bool sliding = _slide.IsSliding;
         if (_jumpBufferTimer > 0f && _coyoteTimer > 0f && _slide.TryStandUp())
         {
-            if (sliding) _horizontalVelocity *= _slideJumpMultiplier;
+            if (sliding) _horizontalVelocity = Vector3.ClampMagnitude(_horizontalVelocity, _runSpeed * _movementSpeedScale);
             _verticalVelocity = _jumpSpeed;
             _movementAudio.Jump();
             _jumpBufferTimer = _coyoteTimer = 0f;
@@ -144,7 +145,7 @@ public class PlayerMovement : MonoBehaviour
 
     private void Accelerate(Vector3 wish, bool forward, bool grounded, float dt)
     {
-        float speed = _slide.IsCrouching ? _slide.CrouchSpeed : (forward ? _runSpeed : _moveSpeed);
+        float speed = (_slide.IsCrouching ? _slide.CrouchSpeed : (forward ? _runSpeed : _moveSpeed)) * _movementSpeedScale;
         bool hasInput = wish.sqrMagnitude > 0f;
         if (grounded)
         {
@@ -153,7 +154,7 @@ public class PlayerMovement : MonoBehaviour
         }
         else if (hasInput && _steerLock <= 0f)
         {
-            float airSpeed = Mathf.Max(speed, _horizontalVelocity.magnitude);
+            float airSpeed = speed;
             _horizontalVelocity = Vector3.MoveTowards(_horizontalVelocity,
                 wish * airSpeed, _airAcceleration * dt);
         }

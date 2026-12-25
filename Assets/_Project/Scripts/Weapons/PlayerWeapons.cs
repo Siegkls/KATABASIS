@@ -110,6 +110,8 @@ public class PlayerWeapons : MonoBehaviour
     private InputAction _fire, _alt, _reload, _prev, _next;
     private CharacterController _player;
     private AudioSource _audio;
+    private AudioSource _tocsinReport;
+    [SerializeField, Range(0f,1f)] private float _tocsinReportVolume=.64f;
     private int _index, _wanted;
     private bool _awakeningLoadout, _awaitingPickup, _firstPickup;
     private GameObject _pickup;
@@ -255,6 +257,15 @@ public class PlayerWeapons : MonoBehaviour
         _shots = new[] { _blast, _revolver, _rifle };
         _player = GetComponentInParent<CharacterController>();
         _audio = GetComponent<AudioSource>();
+        var reportObject=new GameObject("TOCSIN Report");
+        reportObject.transform.SetParent(transform,false);
+        _tocsinReport=reportObject.AddComponent<AudioSource>();
+        _tocsinReport.playOnAwake=false;
+        _tocsinReport.spatialBlend=0f;
+        _tocsinReport.bypassReverbZones=true;
+        _tocsinReport.outputAudioMixerGroup=_audio.outputAudioMixerGroup;
+        _tocsinReport.volume=_audio.volume;
+        _tocsinReport.priority=70;
         if (!_vesperDraw) _vesperDraw=Resources.Load<AudioClip>("WeaponAudio/VesperDraw");
         if (!_tocsinDraw) _tocsinDraw=Resources.Load<AudioClip>("WeaponAudio/TocsinDraw");
         if (!_vigilDraw) _vigilDraw=Resources.Load<AudioClip>("WeaponAudio/VigilDraw");
@@ -622,7 +633,10 @@ public class PlayerWeapons : MonoBehaviour
         Enter(State.Fire);_double=dual;
         _ammo[_index]-=dual?2:1;
         _lightTime=.05f;
-        Sound(ShotClip(),dual ? .92f:.64f);
+        if (_index==RevolverSlot && _tocsinReport && _revolver) {
+            _tocsinReport.pitch=UnityEngine.Random.Range(.96f,1.055f);
+            _tocsinReport.PlayOneShot(_revolver,_tocsinReportVolume*UnityEngine.Random.Range(.94f,1.04f));
+        } else Sound(ShotClip(),dual ? .92f:.64f);
         Penitent.EmitNoise(transform.position, Penitent.NoiseType.Gunshot);
         int count=_index==0?(dual?24:12):1;
         bool contact=false;

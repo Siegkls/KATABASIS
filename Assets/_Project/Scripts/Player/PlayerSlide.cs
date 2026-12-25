@@ -91,7 +91,7 @@ public class PlayerSlide : MonoBehaviour
 
         bool moving = wish.sqrMagnitude > 0.04f;
         bool fast = velocity.sqrMagnitude >= _minStartSpeed * _minStartSpeed;
-        if (_slideAction.WasPressedThisFrame() && !IsSliding)
+        if (_slideAction.WasPressedThisFrame() && !IsSliding && grounded)
             _request = moving || fast ? _slideBuffer : 0.08f;
         if (!moving && !fast && !_slideAction.IsPressed()) _request = 0f;
 
@@ -99,13 +99,13 @@ public class PlayerSlide : MonoBehaviour
 
         // Если WASD уже зажата, не требуем предварительного разгона.
         // Без ввода разрешаем подкат по остаточной инерции.
-        if (!IsSliding && _request > 0f && grounded && _cooldownTimer <= 0f && (moving || fast))
+        if (!IsSliding && _request > 0f && grounded && _cooldownTimer <= 0f && fast && moving)
         {
             Vector3 direction = moving ? wish.normalized : velocity.normalized;
-            float speed = Mathf.Max(_slideSpeed, Vector3.Dot(velocity, direction));
+            float speed = Mathf.Min(_slideSpeed, Mathf.Max(_minStartSpeed, Vector3.Dot(velocity, direction)) + 2f);
             SlideVelocity = direction * Mathf.Min(speed, _maxSlideSpeed);
             _request = 0f;
-            _cooldownTimer = _slideCooldown;
+            _cooldownTimer = Mathf.Max(_slideCooldown, 1.05f);
             IsSliding = true;
         }
 

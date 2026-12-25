@@ -1,306 +1,298 @@
-
 using UnityEngine;
 using UnityEngine.InputSystem;
+using UnityEngine.SceneManagement;
 
 [DisallowMultipleComponent]
 public class PauseMenu : MonoBehaviour
 {
     [Header("Игрок")]
     [SerializeField] private PlayerLook playerLook;
-
     [Header("Настройки по умолчанию")]
     [SerializeField] private float defaultVolume = 1f;
     [SerializeField] private float defaultSensitivity = 0.04f;
-
+    [SerializeField, Range(55,105)] private float defaultFov = 80;
+    [Header("Сцены")]
+    [SerializeField] private string menuScene = "MainMenu";
+    [SerializeField] private string gameScene = "Awakening";
     public static bool IsPaused { get; private set; }
 
-    private float volume;
-    private float sensitivity;
-    private float previousTimeScale = 1f;
+    enum Page { Home, Settings, Confirm }
+    Page page;
+    bool main, loading, ownsPause, priorAudioPause;
+    float previousTimeScale = 1f;
+    float volume, sensitivity, fov;
+    Camera eyes;
+    Texture2D logo, art;
+    GUIStyle text;
+    int selected, dragging = -1;
+    string warning = "", pending = "";
+    static readonly string[] titleRows = {"НАЧАТЬ ИГРУ", "НАСТРОЙКИ", "ВЫЙТИ ИЗ ИГРЫ"};
+    static readonly string[] pauseRows = {"ПРОДОЛЖИТЬ", "НАСТРОЙКИ", "НАЧАТЬ ЗАНОВО", "В ГЛАВНОЕ МЕНЮ", "ВЫЙТИ ИЗ ИГРЫ"};
+    static readonly string[] prefs = {"ГРОМКОСТЬ", "ЧУВСТВИТЕЛЬНОСТЬ", "УГОЛ ОБЗОРА", "СБРОСИТЬ НАСТРОЙКИ", "НАЗАД"};
+    static readonly string[] confirm = {"ОТМЕНА", "ПОДТВЕРДИТЬ"};
+    string[] Rows => page == Page.Settings ? prefs : page == Page.Confirm ? confirm : main ? titleRows : pauseRows;
+    static readonly Color cream = new Color(1f,.91f,.75f);
+    static readonly Color brass = new Color(.93f,.66f,.34f);
+    static readonly Color muted = new Color(.72f,.73f,.75f);
+    float Scale => Mathf.Min(Screen.width/1280f, Screen.height/800f);
+    float Left => Screen.width * .078f;
+    float Top => (Screen.height - 800*Scale)*.5f;
+    float StartY => page==Page.Confirm ? 436 : page==Page.Settings ? 292 : main ? 365 : 305;
+    Rect Row(int i) => new Rect(0,StartY+i*(page==Page.Settings ? 82 : 68),510,page==Page.Settings && i<3 ? 74 : 58);
 
-    private GUIStyle titleStyle;
-    private GUIStyle subtitleStyle;
-    private GUIStyle labelStyle;
-    private GUIStyle buttonStyle;
-
-    private Texture2D background;
-    private Texture2D panel;
-    private Texture2D buttonNormal;
-    private Texture2D buttonHover;
-
-    private readonly Color gold =
-        new Color(0.85f, 0.71f, 0.47f);
-
-    private void Start()
+    void Awake()
     {
-        if (!playerLook)
-            playerLook = FindFirstObjectByType<PlayerLook>();
-
-        volume = Mathf.Clamp01(
-            PlayerPrefs.GetFloat("MasterVolume", defaultVolume)
-        );
-
-        sensitivity = PlayerPrefs.GetFloat(
-            "MouseSensitivity",
-            playerLook ? playerLook.Sensitivity : defaultSensitivity
-        );
-
-        ApplySettings();
+        main = gameObject.scene.name == menuScene;
+        logo = Resources.Load<Texture2D>("KatUI/Logo");
+        if(main) art = Resources.Load<Texture2D>("KatUI/Backdrop");
+        if(!logo || (main && !art)) Debug.LogWarning("Проверь папку Resources/KatUI",this);
     }
 
-    private void Update()
+    void Start()
     {
-        if (Keyboard.current != null &&
-            Keyboard.current.escapeKey.wasPressedThisFrame)
-        {
-            if (IsPaused)
-                Resume();
-            else
-                Pause();
-        }
+        if(!main && !playerLook) playerLook = FindFirstObjectByType<PlayerLook>();
+        if(!main) eyes = Camera.main;
+        volume = Mathf.Clamp01(PlayerPrefs.GetFloat("MasterVolume",defaultVolume));
+        sensitivity = Mathf.Clamp(PlayerPrefs.GetFloat("MouseSensitivity",playerLook ? playerLook.Sensitivity : defaultSensitivity),.005f,.2f);
+        fov = Mathf.Clamp(PlayerPrefs.GetFloat("KatVerticalFOV",eyes ? eyes.fieldOfView : defaultFov),55,105);
+        ApplySettings();
+        if(main) { Time.timeScale = 1; ShowCursor(true); }
+    }
+
+    static void ShowCursor(bool visible)
+    {
+        Cursor.lockState = visible ? CursorLockMode.None : CursorLockMode.Locked;
+        Cursor.visible = visible;
     }
 
     public void Pause()
     {
-        if (IsPaused) return;
-
+        if(main || IsPaused || loading) return;
         previousTimeScale = Time.timeScale;
-        IsPaused = true;
+        priorAudioPause = AudioListener.pause;
+        IsPaused = ownsPause = true;
+        Time.timeScale = 0;
+        AudioListener.pause = true;
+        Open(Page.Home);
+        ShowCursor(true);
+    }
 
-        Time.timeScale = 0f;
-
-        Cursor.lockState = CursorLockMode.None;
-        Cursor.visible = true;
+    void Restore()
+    {
+        if(!ownsPause) return;
+        Time.timeScale = previousTimeScale;
+        AudioListener.pause = priorAudioPause;
+        IsPaused = ownsPause = false;
     }
 
     public void Resume()
     {
-        if (!IsPaused) return;
-
+        if(!ownsPause || loading) return;
         SaveSettings();
-
-        IsPaused = false;
-        Time.timeScale = previousTimeScale;
-
-        Cursor.lockState = CursorLockMode.Locked;
-        Cursor.visible = false;
+        Restore();
+        ShowCursor(false);
     }
 
-    private void ApplySettings()
+    void ApplySettings()
     {
         AudioListener.volume = volume;
-
-        if (playerLook)
-            playerLook.SetSensitivity(sensitivity);
+        if(playerLook) playerLook.SetSensitivity(sensitivity);
+        if(eyes) eyes.fieldOfView = fov;
     }
 
-    private void SaveSettings()
+    void SaveSettings()
     {
-        PlayerPrefs.SetFloat("MasterVolume", volume);
-        PlayerPrefs.SetFloat("MouseSensitivity", sensitivity);
+        PlayerPrefs.SetFloat("MasterVolume",volume);
+        PlayerPrefs.SetFloat("MouseSensitivity",sensitivity);
+        PlayerPrefs.SetFloat("KatVerticalFOV",fov);
         PlayerPrefs.Save();
     }
 
-    private void ResetSettings()
+    void Open(Page next)
     {
-        volume = defaultVolume;
-        sensitivity = defaultSensitivity;
+        if(page == Page.Settings) SaveSettings();
+        page = next;
+        selected = 0;
+        dragging = -1;
+        warning = "";
+    }
 
-        ApplySettings();
+    void ChangeScene(string name)
+    {
+        if(!Application.CanStreamedLevelBeLoaded(name))
+        {
+            Open(Page.Home);
+            warning = "Добавь сцену " + name + " в Build Profiles → Scene List";
+            Debug.LogError(warning,this);
+            return;
+        }
         SaveSettings();
+        loading = true;
+        Restore();
+        Time.timeScale = 1;
+        ShowCursor(name == menuScene);
+        SceneManager.LoadScene(name);
     }
 
-    private Texture2D MakeTexture(Color color)
+    void Activate(int i)
     {
-        Texture2D texture = new Texture2D(1, 1);
-        texture.SetPixel(0, 0, color);
-        texture.Apply();
-        return texture;
-    }
-
-    private void CreateStyles()
-    {
-        if (titleStyle != null) return;
-
-        background = MakeTexture(
-            new Color(0f, 0f, 0f, 0.8f)
-        );
-
-        panel = MakeTexture(
-            new Color(0.075f, 0.075f, 0.085f, 1f)
-        );
-
-        buttonNormal = MakeTexture(
-            new Color(0.14f, 0.13f, 0.12f)
-        );
-
-        buttonHover = MakeTexture(
-            new Color(0.27f, 0.22f, 0.15f)
-        );
-
-        titleStyle = new GUIStyle(GUI.skin.label);
-        titleStyle.fontSize = 42;
-        titleStyle.fontStyle = FontStyle.Bold;
-        titleStyle.alignment = TextAnchor.MiddleCenter;
-        titleStyle.normal.textColor = gold;
-
-        subtitleStyle = new GUIStyle(GUI.skin.label);
-        subtitleStyle.fontSize = 13;
-        subtitleStyle.alignment = TextAnchor.MiddleCenter;
-        subtitleStyle.normal.textColor = Color.gray;
-
-        labelStyle = new GUIStyle(GUI.skin.label);
-        labelStyle.fontSize = 17;
-        labelStyle.normal.textColor = gold;
-
-        buttonStyle = new GUIStyle(GUI.skin.button);
-        buttonStyle.fontSize = 17;
-        buttonStyle.fontStyle = FontStyle.Bold;
-
-        buttonStyle.normal.background = buttonNormal;
-        buttonStyle.hover.background = buttonHover;
-        buttonStyle.active.background = buttonHover;
-
-        buttonStyle.normal.textColor = gold;
-        buttonStyle.hover.textColor = Color.white;
-        buttonStyle.active.textColor = Color.white;
-    }
-
-    private void OnGUI()
-    {
-        if (!IsPaused) return;
-
-        CreateStyles();
-
-        GUI.depth = -1000;
-
-        GUI.DrawTexture(
-            new Rect(0, 0, Screen.width, Screen.height),
-            background
-        );
-
-        Matrix4x4 oldMatrix = GUI.matrix;
-
-        float scale = Mathf.Min(
-            Screen.width / 600f,
-            Screen.height / 640f
-        );
-
-        scale = Mathf.Min(scale, 1.5f);
-
-        GUI.matrix = Matrix4x4.TRS(
-            new Vector3(
-                Screen.width / 2f - 250f * scale,
-                Screen.height / 2f - 280f * scale,
-                0f
-            ),
-            Quaternion.identity,
-            new Vector3(scale, scale, 1f)
-        );
-
-        GUI.DrawTexture(
-            new Rect(0, 0, 500, 560),
-            panel
-        );
-
-        GUI.Label(
-            new Rect(0, 20, 500, 60),
-            "P A U S E D",
-            titleStyle
-        );
-
-        GUI.Label(
-            new Rect(0, 80, 500, 25),
-            "G A M E   S E T T I N G S",
-            subtitleStyle
-        );
-
-        // Громкость
-        GUI.Label(
-            new Rect(40, 130, 420, 30),
-            "MASTER VOLUME    " +
-            Mathf.RoundToInt(volume * 100f) + "%",
-            labelStyle
-        );
-
-        float newVolume = GUI.HorizontalSlider(
-            new Rect(40, 170, 420, 25),
-            volume, 0f, 1f
-        );
-
-        // Чувствительность
-        GUI.Label(
-            new Rect(40, 215, 420, 30),
-            "MOUSE SENSITIVITY    " +
-            sensitivity.ToString("F3"),
-            labelStyle
-        );
-
-        float newSensitivity = GUI.HorizontalSlider(
-            new Rect(40, 255, 420, 25),
-            sensitivity, 0.005f, 0.2f
-        );
-
-        if (newVolume != volume ||
-            newSensitivity != sensitivity)
+        if(page == Page.Settings)
         {
-            volume = newVolume;
-            sensitivity = newSensitivity;
-
-            ApplySettings();
+            if(i==3) { volume=defaultVolume; sensitivity=defaultSensitivity; fov=defaultFov; ApplySettings(); SaveSettings(); }
+            if(i==4) Open(Page.Home);
+            return;
         }
-
-        // Кнопки
-        if (GUI.Button(
-            new Rect(40, 320, 420, 50),
-            "RESUME GAME",
-            buttonStyle))
+        if(page == Page.Confirm)
         {
-            Resume();
-        }
-
-        if (GUI.Button(
-            new Rect(40, 385, 420, 50),
-            "RESET SETTINGS",
-            buttonStyle))
-        {
-            ResetSettings();
-        }
-
-        if (GUI.Button(
-            new Rect(40, 450, 420, 50),
-            "QUIT GAME",
-            buttonStyle))
-        {
-            SaveSettings();
-
+            if(i==0) { Open(Page.Home); return; }
+            if(pending=="quit")
+            {
+                SaveSettings();
+                Restore();
 #if UNITY_EDITOR
-            UnityEditor.EditorApplication.isPlaying = false;
+                UnityEditor.EditorApplication.isPlaying = false;
 #else
-            Application.Quit();
+                Application.Quit();
 #endif
+            }
+            else ChangeScene(pending);
+            return;
         }
-
-        GUI.Label(
-            new Rect(0, 520, 500, 25),
-            "ESC - RESUME",
-            subtitleStyle
-        );
-
-        GUI.matrix = oldMatrix;
+        if(i==0) { if(main) ChangeScene(gameScene); else Resume(); return; }
+        if(i==1) { Open(Page.Settings); return; }
+        pending = main || i==4 ? "quit" : i==2 ? gameObject.scene.name : menuScene;
+        Open(Page.Confirm);
     }
 
-    private void OnDestroy()
+    float Value(int i) => i==0 ? volume : i==1 ? Mathf.InverseLerp(.005f,.2f,sensitivity) : Mathf.InverseLerp(55,105,fov);
+    void Adjust(int i,float v)
     {
-        if (IsPaused)
-        {
-            Time.timeScale = previousTimeScale;
-            IsPaused = false;
-        }
+        v=Mathf.Clamp01(v);
+        if(i==0) volume=v;
+        if(i==1) sensitivity=Mathf.Lerp(.005f,.2f,v);
+        if(i==2) fov=Mathf.Round(Mathf.Lerp(55,105,v));
+        ApplySettings();
+    }
 
-        if (background) Destroy(background);
-        if (panel) Destroy(panel);
-        if (buttonNormal) Destroy(buttonNormal);
-        if (buttonHover) Destroy(buttonHover);
+    void Update()
+    {
+        if(loading || !Application.isFocused) return;
+        var k=Keyboard.current;
+        if(k!=null && k.escapeKey.wasPressedThisFrame)
+        {
+            if(!main && !ownsPause) Pause();
+            else if(page!=Page.Home) Open(Page.Home);
+            else if(!main) Resume();
+            else Activate(2);
+            return;
+        }
+        if(!main && !ownsPause) return;
+        int n=Rows.Length;
+        var m=Mouse.current;
+        if(m!=null && Scale>0)
+        {
+            var p=m.position.ReadValue();
+            p=new Vector2((p.x-Left)/Scale,(Screen.height-p.y-Top)/Scale);
+            bool click=m.leftButton.wasPressedThisFrame;
+            if(!m.leftButton.isPressed) dragging=-1;
+            if(dragging>=0) { Adjust(dragging,(p.x-20)/470); return; }
+            if(click || m.delta.ReadValue().sqrMagnitude>.01f)
+            {
+                for(int i=0;i<n;i++)
+                {
+                    if(!Row(i).Contains(p)) continue;
+                    selected=i;
+                    if(!click) break;
+                    if(page==Page.Settings && i<3) { dragging=i; Adjust(i,(p.x-20)/470); }
+                    else Activate(i);
+                    return;
+                }
+            }
+        }
+        if(k==null) return;
+        if(k.upArrowKey.wasPressedThisFrame || k.wKey.wasPressedThisFrame) selected=(selected+n-1)%n;
+        if(k.downArrowKey.wasPressedThisFrame || k.sKey.wasPressedThisFrame) selected=(selected+1)%n;
+        if(page==Page.Settings && selected<3)
+        {
+            int dir=(k.rightArrowKey.wasPressedThisFrame?1:0)-(k.leftArrowKey.wasPressedThisFrame?1:0);
+            if(dir!=0) Adjust(selected,Value(selected)+dir*(selected==0?.05f:selected==1?.0051282f:.02f));
+        }
+        if(k.enterKey.wasPressedThisFrame || k.numpadEnterKey.wasPressedThisFrame) Activate(selected);
+    }
+
+    static void Fill(Rect area,Color color)
+    {
+        GUI.color=color;
+        GUI.DrawTexture(area,Texture2D.whiteTexture);
+        GUI.color=Color.white;
+    }
+
+    void Label(Rect area,string caption,int size,Color color,bool right=false)
+    {
+        text.fontSize=size;
+        text.alignment=right?TextAnchor.MiddleRight:TextAnchor.MiddleLeft;
+        text.normal.textColor=color;
+        GUI.Label(area,caption,text);
+    }
+
+    void OnGUI()
+    {
+        if((!main && !ownsPause) || Event.current.type!=EventType.Repaint || Scale<=0) return;
+        if(text==null) text=new GUIStyle(GUI.skin.label){fontStyle=FontStyle.Bold,wordWrap=false,padding=new RectOffset()};
+        var old=GUI.matrix; var tint=GUI.color; int depth=GUI.depth;
+        GUI.depth=-1100; GUI.color=Color.white;
+        Rect screen=new Rect(0,0,Screen.width,Screen.height);
+        if(main && art) GUI.DrawTexture(screen,art,ScaleMode.ScaleAndCrop);
+        else Fill(screen,new Color(.014f,.02f,.045f,main?1:.76f));
+        if(page!=Page.Home || Screen.width<Screen.height*1.4f) Fill(screen,new Color(0,0,0,.37f));
+        GUI.matrix=Matrix4x4.TRS(new Vector3(Left,Top,0),Quaternion.identity,Vector3.one*Scale);
+        float w=page==Page.Home && main?570:420;
+        Rect brand=new Rect(0,52,w,w/3);
+        if(logo) GUI.DrawTexture(brand,logo,ScaleMode.ScaleToFit);
+        else Label(brand,"KATABASIS",58,cream);
+        string heading=page==Page.Settings?"НАСТРОЙКИ":page==Page.Confirm?"ПОДТВЕРЖДЕНИЕ":main?"I    /    ПРОБУЖДЕНИЕ":"ПАУЗА";
+        float y=page==Page.Home && main?261:211;
+        Fill(new Rect(0,y+17,42,2),brass);
+        Label(new Rect(58,y,460,36),heading,19,brass);
+        if(page==Page.Confirm)
+        {
+            string q=pending=="quit"?"Выйти из игры?":pending==menuScene?"Вернуться в главное меню?":"Начать уровень заново?";
+            Label(new Rect(0,307,615,46),q,30,cream);
+            if(!main) Label(new Rect(0,358,630,35),"Прогресс на этом уровне будет потерян.",19,muted);
+        }
+        var rows=Rows;
+        for(int i=0;i<rows.Length;i++)
+        {
+            Rect r=Row(i);
+            bool active=i==selected;
+            if(page==Page.Settings && i<3)
+            {
+                string number=i==0?Mathf.RoundToInt(volume*100)+"%":i==1?sensitivity.ToString("F3"):Mathf.RoundToInt(fov)+"°";
+                Label(new Rect(20,r.y,470,34),rows[i],19,active?cream:muted);
+                Label(new Rect(20,r.y,470,34),number,20,brass,true);
+                float width=470*Value(i);
+                Fill(new Rect(20,r.y+50,470,4),new Color(.25f,.22f,.2f));
+                Fill(new Rect(20,r.y+50,width,4),brass);
+                Fill(new Rect(16+width,r.y+42,8,20),active?cream:brass);
+                continue;
+            }
+            if(active)
+            {
+                Fill(r,new Color(.37f,.062f,.052f,.85f));
+                Fill(new Rect(0,r.y,4,r.height),brass);
+                Fill(new Rect(0,r.yMax-1,510,1),new Color(.92f,.62f,.32f,.6f));
+                Label(new Rect(451,r.y,40,58),">",25,brass,true);
+            }
+            Label(new Rect(active?32:20,r.y,425,58),rows[i],23,active?cream:muted);
+        }
+        Fill(new Rect(0,728,510,1),new Color(.8f,.59f,.33f,.5f));
+        string hint=page==Page.Home?(main?"W / S    ВЫБОР       ENTER    ПРИНЯТЬ":"ESC    ПРОДОЛЖИТЬ"):page==Page.Settings?"← / →    ИЗМЕНИТЬ       ESC    НАЗАД":"ESC    ОТМЕНА";
+        Label(new Rect(0,742,720,33),loading?"ЗАГРУЗКА…":warning!=""?warning:hint,16,warning!=""?brass:muted);
+        GUI.matrix=old; GUI.color=tint; GUI.depth=depth;
+    }
+
+    void OnDisable()
+    {
+        if(ownsPause) Resume();
     }
 }

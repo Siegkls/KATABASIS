@@ -556,6 +556,7 @@ public class PlayerWeapons : MonoBehaviour
         _ammo[_index]-=dual?2:1;
         _lightTime=.05f;
         Sound(ShotClip(),dual ? .92f:.64f);
+        Penitent.EmitNoise(transform.position, Penitent.NoiseType.Gunshot);
         int count=_index==0?(dual?24:12):1;
         bool contact=false;
         for(int p=0;p<count;p++) {

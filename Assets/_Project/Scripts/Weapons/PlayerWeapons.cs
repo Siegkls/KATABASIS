@@ -111,6 +111,67 @@ public class PlayerWeapons : MonoBehaviour
     private CharacterController _player;
     private AudioSource _audio;
     private int _index, _wanted;
+    private bool _awakeningLoadout, _awaitingPickup, _firstPickup;
+    private GameObject _pickup;
+    private const float PickupDuration=1.65f;
+
+    public void BeginAwakeningPickup(Vector3 position, Quaternion rotation)
+    {
+        if (!_awakeningLoadout || !_awaitingPickup || _pickup || !_guns[RevolverSlot]) return;
+        _pickup=new GameObject("TOCSIN • corridor pickup");
+        _pickup.transform.SetPositionAndRotation(position,rotation);
+        // Reuse the imported Tocsin model and its original materials.
+        GameObject model=Instantiate(_guns[RevolverSlot],_pickup.transform,false);
+        model.name="Tocsin world model";
+        model.transform.localPosition=Vector3.zero;
+        model.transform.localRotation=Quaternion.Euler(0,0,90)*_rotation[RevolverSlot];
+        foreach (var behaviour in model.GetComponentsInChildren<Behaviour>(true)) behaviour.enabled=false;
+        foreach (var collider in model.GetComponentsInChildren<Collider>(true)) collider.enabled=false;
+        foreach (var body in model.GetComponentsInChildren<Rigidbody>(true)) { body.isKinematic=true; body.detectCollisions=false; }
+        // FBX mesh objects: Bell, Crown, Eclipse, Oxblood. Arms are separate.
+        foreach (var mesh in model.GetComponentsInChildren<Renderer>(true)) {
+            string name=mesh.gameObject.name;
+            mesh.enabled=name=="Bell" || name=="Crown" || name=="Eclipse" || name=="Oxblood";
+            mesh.shadowCastingMode=ShadowCastingMode.On;
+            mesh.receiveShadows=true;
+            mesh.gameObject.layer=_pickup.layer;
+        }
+        model.SetActive(true);
+        Bounds bounds=new Bounds(); bool found=false;
+        foreach (var mesh in model.GetComponentsInChildren<Renderer>(true)) {
+            if (!mesh.enabled) continue;
+            if (!found) { bounds=mesh.bounds; found=true; } else bounds.Encapsulate(mesh.bounds);
+        }
+        if (found) {
+            float size=Mathf.Max(bounds.size.x,bounds.size.y,bounds.size.z);
+            if (size>.0001f) model.transform.localScale*=.32f/size;
+            found=false;
+            foreach (var mesh in model.GetComponentsInChildren<Renderer>(true)) {
+                if (!mesh.enabled) continue;
+                if (!found) { bounds=mesh.bounds; found=true; } else bounds.Encapsulate(mesh.bounds);
+            }
+            model.transform.position+=position-bounds.center;
+            _pickup.transform.position+=Vector3.up*(bounds.extents.y+.015f);
+        } else Debug.LogError("TOCSIN: world model meshes not found",this);
+        // World pickup uses existing corridor lighting only.
+    }
+    private bool CanTakePickup()
+    {
+        if (!_pickup) return false;
+        Vector3 delta=_pickup.transform.position-transform.position;
+        if (delta.magnitude>2.3f || Vector3.Dot(transform.forward,delta.normalized)<.55f) return false;
+        if (Physics.Raycast(transform.position,delta.normalized,out RaycastHit hit,delta.magnitude-.12f,Physics.DefaultRaycastLayers,QueryTriggerInteraction.Ignore)) return false;
+        return true;
+    }
+    private void TickPickup()
+    {
+        if (!CanTakePickup()) return;
+        var action=InputSystem.actions.FindAction("Player/Interact");
+        if (!(action!=null && action.WasPressedThisFrame()) && !(Keyboard.current!=null && Keyboard.current.eKey.wasPressedThisFrame)) return;
+        Destroy(_pickup); _pickup=null; _awaitingPickup=false; _firstPickup=true;
+        _index=_wanted=RevolverSlot; _guns[_index].SetActive(true); Enter(State.Equip); Animate();
+    }
+
     private float _time, _walkTime, _marker, _lightTime;
     private bool _double;
     [Header("Оружие в кадре")]
@@ -154,7 +215,7 @@ public class PlayerWeapons : MonoBehaviour
     private void SetupView()
     {
         _cam=GetComponent<Camera>();
-        _cam.nearClipPlane=Mathf.Min(_cam.nearClipPlane,.03f);
+        _cam.nearClipPlane=Mathf.Min(_cam.nearClipPlane,.08f);
         _view=new GameObject("Weapon View").transform;
         _view.SetParent(transform,false);
         Finish("Bronze",_bronze,.54f,.42f);
@@ -182,6 +243,7 @@ public class PlayerWeapons : MonoBehaviour
 
     private void OnDestroy()
     {
+        if (_pickup) Destroy(_pickup);
         foreach (Material mat in _finishes.Values) if (mat) Destroy(mat);
     }
 
@@ -234,6 +296,10 @@ public class PlayerWeapons : MonoBehaviour
         if (_tocsin && !_drum)
             Debug.LogWarning("Tocsin: не найден Eclipse. Проверь иерархию модели.",this);
         SetupView();
+        _awakeningLoadout=GetComponentInParent<AwakeningIntro>()!=null && _guns[RevolverSlot]!=null;
+        if (_awakeningLoadout) {
+            _awaitingPickup=true; _index=_wanted=RevolverSlot; return;
+        }
         _wanted=_index;
         _guns[_index].SetActive(true);
         Enter(State.Equip);
@@ -461,6 +527,7 @@ public class PlayerWeapons : MonoBehaviour
             if (_flash) _flash.enabled=false;
             return;
         }
+        if (_awaitingPickup) { TickPickup(); return; }
         ApplyKick(dt);
         _lightTime-=dt; _marker-=dt;
         float old=_time; _time+=dt;
@@ -470,7 +537,7 @@ public class PlayerWeapons : MonoBehaviour
             _ammo[RevolverSlot]>0 && _time>=_interval[RevolverSlot]-.055f)
             _queuedShot=true;
         int direction=_next.WasPressedThisFrame()?1:_prev.WasPressedThisFrame()?-1:0;
-        if (direction!=0) {
+        if (direction!=0 && !_awakeningLoadout) {
             for(int j=0;j<3;j++) {
                 _wanted=(_wanted+direction+3)%3;
                 if (_guns[_wanted]) break;
@@ -479,7 +546,7 @@ public class PlayerWeapons : MonoBehaviour
 
         switch (_state) {
             case State.Equip:
-                if (_time>=14f/30) Enter(State.Ready);
+                if (_time>=(_firstPickup?PickupDuration:14f/30)) { _firstPickup=false; Enter(State.Ready); }
                 break;
             case State.Fire:
                 if (_time>=_interval[_index]) {
@@ -576,7 +643,7 @@ public class PlayerWeapons : MonoBehaviour
     {
         float frame=0,drop=0;
         switch (_state) {
-            case State.Equip: frame=150+Mathf.Min(14,_time*30);break;
+            case State.Equip: frame=150+14*Mathf.SmoothStep(0,1,Mathf.Clamp01(_time/(_firstPickup ? .65f:14f/30)));break;
             case State.Holster: frame=240+Mathf.Min(9,_time*30);break;
             case State.Fire:
                 frame=170+8*Mathf.Clamp01(_time/_interval[_index]);
@@ -644,6 +711,12 @@ public class PlayerWeapons : MonoBehaviour
         Quaternion rot=tilt*viewAngle*_rotation[_index];
         Vector3 pos=tilt*origin+offset+bob;
         if (_index==2) VigilPose(gun.transform,ref pos,ref rot);
+        if (_firstPickup && _state==State.Equip) {
+            float rise=1-Mathf.SmoothStep(0,1,Mathf.Clamp01(_time/.62f));
+            float inspect=Mathf.SmoothStep(0,1,Mathf.InverseLerp(.38f,.85f,_time))*(1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(1.02f,PickupDuration,_time)));
+            pos+=new Vector3(-.06f*inspect,-.28f*rise+.045f*inspect,-.06f*inspect);
+            rot=Quaternion.Euler(24*rise-12*inspect, -20*inspect, 32*inspect)*rot;
+        }
         gun.transform.SetLocalPositionAndRotation(pos+Vector3.down*drop,rot);
     }
 
@@ -655,6 +728,11 @@ public class PlayerWeapons : MonoBehaviour
 
     private void OnGUI()
     {
+        if (_awaitingPickup) {
+            if (CanTakePickup() && Cursor.lockState==CursorLockMode.Locked && !PauseMenu.IsPaused)
+                GUI.Label(new Rect(Screen.width*.5f-100,Screen.height*.62f,240,30),"[E]  TOCSIN");
+            return;
+        }
         if (!_showHud || _index<0 || Event.current.type!=EventType.Repaint) return;
         if (_title==null) {
             _title=new GUIStyle(GUI.skin.label) { alignment=TextAnchor.MiddleLeft,fontStyle=FontStyle.Bold };

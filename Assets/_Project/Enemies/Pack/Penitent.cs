@@ -10,11 +10,11 @@ public sealed class Penitent : MonoBehaviour, IShotReceiver
     [SerializeField] Animation model;
     [Header("Бой")]
     [SerializeField, Min(1)] int health=120;
-    [SerializeField, Min(1)] int damage=20;
+    [SerializeField, Min(1)] int damage=30;
     [SerializeField, Min(0)] float sight=30f;
-    [SerializeField, Min(0)] float speed=4.4f;
-    [SerializeField, Min(.8f)] float startRange=2.3f;
-    [SerializeField, Min(.8f)] float hitRange=2.05f;
+    [SerializeField, Min(0)] float speed=7.2f;
+    [SerializeField, Min(.8f)] float startRange=2.65f;
+    [SerializeField, Min(.8f)] float hitRange=2.15f;
     [SerializeField] LayerMask blockers=Physics.DefaultRaycastLayers;
     [SerializeField] bool demoHealth=true;
     public UnityEvent onKilled=new UnityEvent();
@@ -175,7 +175,7 @@ public sealed class Penitent : MonoBehaviour, IShotReceiver
             enabled=false;return;
         }
         victim=player.GetComponent<PenitentHealth>();
-        if(!victim && demoHealth) victim=player.gameObject.AddComponent<PenitentHealth>();
+        if(!victim) victim=player.gameObject.AddComponent<PenitentHealth>();
         for(int i=0;i<boots.Length;i++) boots[i]=Resources.Load<AudioClip>("Boots/Armor"+(i+1));
         alert=Resources.Load<AudioClip>("Penitent/Alert");
         warn=Resources.Load<AudioClip>("Penitent/Windup");
@@ -217,7 +217,7 @@ public sealed class Penitent : MonoBehaviour, IShotReceiver
     void Turn(Vector3 dir,float dt)
     {
         if(dir.sqrMagnitude>.0001f)
-            transform.rotation=Quaternion.RotateTowards(transform.rotation,Quaternion.LookRotation(dir),dt*530);
+            transform.rotation=Quaternion.RotateTowards(transform.rotation,Quaternion.LookRotation(dir),dt*720);
     }
 
     bool Plan(Vector3 goal, bool requireComplete)
@@ -271,7 +271,7 @@ public sealed class Penitent : MonoBehaviour, IShotReceiver
         bool flanking=now<flankUntil;
         Vector3 goal=flanking ? flank : remembered;
         if(now>=nextPlan) {
-            nextPlan=now+.2f;
+            nextPlan=now+.12f;
             Plan(goal,false);
         }
         while(corner<pathCount && Flat(corners[corner]-transform.position).magnitude<.18f) corner++;
@@ -295,7 +295,8 @@ public sealed class Penitent : MonoBehaviour, IShotReceiver
             if(dist<1.43f) step=Vector3.zero;
         } else Turn(step,dt);
         mode=step.sqrMagnitude>.001f ? Mode.Chase : Mode.Idle;
-        return Vector3.ClampMagnitude(step,speed*dt);
+        float chaseSpeed = seen && !flanking && dist>5f ? speed*1.18f : speed;
+        return Vector3.ClampMagnitude(step,chaseSpeed*dt);
     }
 
     void Update()
@@ -343,7 +344,7 @@ public sealed class Penitent : MonoBehaviour, IShotReceiver
             else if(seen && dist<=startRange && Mathf.Abs(center.y-body.bounds.center.y)<1.25f &&
                     now>=nextAttack && Vector3.Dot(transform.forward,dir)>.93f) {
                 Set(Mode.Attack);swung=false;locked=transform.forward;Play(warn,.78f);
-                nextAttack=now+1.24f;
+                nextAttack=now+1.03f;
                 flankUntil=nextPlan=0;
             } else move=Pursue(dt,seen,dir,dist);
         }
@@ -351,7 +352,7 @@ public sealed class Penitent : MonoBehaviour, IShotReceiver
             if(clock<.2f && seen) {Turn(dir,dt);locked=transform.forward;}
             if(clock>=.33f && clock-dt<.33f) Play(strike,.85f);
             float lunge=Mathf.Max(0,Mathf.Min(clock,.54f)-Mathf.Max(.33f,clock-dt));
-            move=locked*Mathf.Min(4.6f*lunge,Mathf.Max(0,Flat(remembered-transform.position).magnitude-1.12f));
+            move=locked*Mathf.Min(7.5f*lunge,Mathf.Max(0,Flat(remembered-transform.position).magnitude-1.12f));
         }
         if(body.isGrounded && gravity<0) gravity=-2;
         gravity=Mathf.Max(-30,gravity-24*dt);
@@ -373,7 +374,7 @@ public sealed class Penitent : MonoBehaviour, IShotReceiver
                 Vector3 v=body.velocity;
                 v.y=0f;
                 float before=cycle;
-                cycle=Mathf.Repeat(cycle+dt*30f*v.magnitude/4.4f,18f);
+                cycle=Mathf.Repeat(cycle+dt*30f*Mathf.Min(v.magnitude/4.4f,1.8f),18f);
                 if(body.isGrounded && (cycle<before || (before<9f && cycle>=9f))) {
                     Play(boots[bootIndex],footstepsVolume);
                     bootIndex=(bootIndex+1)%boots.Length;
@@ -405,7 +406,7 @@ public sealed class Penitent : MonoBehaviour, IShotReceiver
         if(health<=0) {
             Set(Mode.Dead);body.enabled=false;voice.Stop();if(crash) {voice.clip=crash;voice.PlayDelayed(.69f);}onKilled.Invoke();
         } else if(mode!=Mode.Attack && Time.time>=nextStagger) {
-            nextStagger=Time.time+1.35f;Set(Mode.Hurt);
+            nextStagger=Time.time+2.1f;Set(Mode.Hurt);
         }
     }
     public void ReceiveShot(float amount,Vector3 point,Vector3 direction)

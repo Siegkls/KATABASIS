@@ -67,7 +67,7 @@ public class PauseMenu : MonoBehaviour
 
     public void Pause()
     {
-        if(main || IsPaused || loading) return;
+        if(main || IsPaused || loading || PenitentHealth.PlayerDead) return;
         previousTimeScale = Time.timeScale;
         priorAudioPause = AudioListener.pause;
         IsPaused = ownsPause = true;
@@ -176,7 +176,7 @@ public class PauseMenu : MonoBehaviour
 
     void Update()
     {
-        if(loading || !Application.isFocused) return;
+        if(loading || !Application.isFocused || PenitentHealth.PlayerDead) return;
         var k=Keyboard.current;
         if(k!=null && k.escapeKey.wasPressedThisFrame)
         {

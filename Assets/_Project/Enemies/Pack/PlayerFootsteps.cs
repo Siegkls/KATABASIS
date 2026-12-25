@@ -12,7 +12,8 @@ public sealed class PlayerFootsteps : MonoBehaviour
     AudioSource source;
     AudioClip landing;
     readonly AudioClip[] boots=new AudioClip[4];
-    InputAction slide,dash;
+    PlayerSlide slide;
+    PlayerDash dash;
     float air, distance, nextStep, mutedUntil, fallSpeed;
     int last=-1;
     bool touchedGround;
@@ -31,11 +32,8 @@ public sealed class PlayerFootsteps : MonoBehaviour
             if(!boots[i]) Debug.LogWarning("Нет Resources/Boots/Boot"+(i+1),this);
         }
         landing=Resources.Load<AudioClip>("Boots/Land");
-        var actions=InputSystem.actions;
-        if(actions) {
-            slide=actions.FindAction("Player/Slide");
-            dash=actions.FindAction("Player/Dash");
-        }
+        slide=GetComponent<PlayerSlide>();
+        dash=GetComponent<PlayerDash>();
     }
 
     void OnEnable()
@@ -51,7 +49,7 @@ public sealed class PlayerFootsteps : MonoBehaviour
         previous=transform.position;
         float dt=Time.deltaTime;
         if(dt<=0 || !body.enabled) return;
-        if(dash!=null && dash.WasPressedThisFrame()) mutedUntil=Time.time+dashSilence;
+        if(dash!=null && dash.IsDashing) mutedUntil=Time.time+dashSilence;
         if(!body.isGrounded) {
             air+=dt;
             fallSpeed=Mathf.Max(fallSpeed,-delta.y/dt);
@@ -68,7 +66,7 @@ public sealed class PlayerFootsteps : MonoBehaviour
         delta.y=0f;
         float meters=delta.magnitude;
         float speed=meters/dt;
-        if(speed<.55f || speed>13f || Time.time<mutedUntil || (slide!=null && slide.IsPressed())) {
+        if(speed<.55f || speed>13f || Time.time<mutedUntil || (slide!=null && slide.IsSliding)) {
             distance=stepDistance*.46f;
             return;
         }
@@ -80,7 +78,7 @@ public sealed class PlayerFootsteps : MonoBehaviour
         nextStep=Time.time+.2f;
         last=(last+Random.Range(1,boots.Length))%boots.Length;
         source.pitch=Random.Range(.95f,1.045f);
-        if(boots[last]) source.PlayOneShot(boots[last],stepVolume*Mathf.Lerp(.72f,1f,run));
+        if(boots[last]) source.PlayOneShot(boots[last],stepVolume*Mathf.Lerp(.72f,1f,run)*(slide && slide.IsCrouching ? .55f : 1f));
     }
 
     void OnDestroy() { if(source) Destroy(source.gameObject); }

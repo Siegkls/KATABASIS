@@ -172,11 +172,11 @@ MonoBehaviour:
   player: {fileID: 0}
   model: {fileID: 8749000582275469031}
   health: 120
-  damage: 20
-  sight: 18
-  speed: 4.4
-  startRange: 2.3
-  hitRange: 2.05
+  damage: 30
+  sight: 28
+  speed: 7.2
+  startRange: 2.65
+  hitRange: 2.15
   blockers:
     serializedVersion: 2
     m_Bits: 51
@@ -186,9 +186,9 @@ MonoBehaviour:
       m_Calls: []
   impactSize: 1
   footstepsVolume: 0.58
-  fieldOfView: 155
-  memorySeconds: 6
-  flankChance: 0.65
+  fieldOfView: 200
+  memorySeconds: 14
+  flankChance: 0.18
   flankWidth: 2.7
   contactVolume: 0.95
   growlVolume: 0.48

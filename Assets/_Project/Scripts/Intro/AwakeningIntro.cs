@@ -16,6 +16,10 @@ public sealed class AwakeningIntro : MonoBehaviour
     [SerializeField, Range(0,1)] float volume=.8f;
     [SerializeField] UnityEvent onAwakened=new UnityEvent();
 
+    [Header("Первое оружие")]
+    [SerializeField] Transform pistolPickupPoint;
+    [SerializeField] float pickupDistancePastBridge=2.5f;
+
     [Header("Запись в сердце")]
     [SerializeField] string firstLine="Папа, ты просил меня записать это на случай, если снова забудешь.";
     [SerializeField] string secondLine="Свидетель, за которым тебя послали… это я.";
@@ -197,6 +201,17 @@ public sealed class AwakeningIntro : MonoBehaviour
         if(heart) heart.gameObject.SetActive(false);
         if(heartLight) heartLight.intensity=0;
         Restore();
+        var weapons=eye ? eye.GetComponent<PlayerWeapons>() : null;
+        if (weapons) {
+            Vector3 direction=bridge ? bridge.position-heartPos : transform.forward;
+            direction.y=0;
+            if(direction.sqrMagnitude<.01f) direction=transform.forward;
+            direction.Normalize();
+            Vector3 point=pistolPickupPoint ? pistolPickupPoint.position : (bridge ? bridge.position : transform.position)+direction*pickupDistancePastBridge;
+            if (!pistolPickupPoint && Physics.Raycast(point+Vector3.up*3f,Vector3.down,out RaycastHit floor,8f,Physics.DefaultRaycastLayers,QueryTriggerInteraction.Ignore))
+                point=floor.point;
+            weapons.BeginAwakeningPickup(point,pistolPickupPoint ? pistolPickupPoint.rotation : Quaternion.LookRotation(direction));
+        }
         onAwakened.Invoke();
     }
     void Restore()

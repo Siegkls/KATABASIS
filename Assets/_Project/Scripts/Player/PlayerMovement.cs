@@ -28,6 +28,7 @@ public class PlayerMovement : MonoBehaviour
     private Vector3 _lastNormal;
     private float _steerLock;
     private AudioSource _audio;
+    private KatMovementAudio _movementAudio;
 
     private CharacterController _controller;
     private PlayerDash _dash;
@@ -42,6 +43,7 @@ public class PlayerMovement : MonoBehaviour
     private void Awake()
     {
         _audio = GetComponent<AudioSource>();
+        _movementAudio = gameObject.AddComponent<KatMovementAudio>();
         _controller = GetComponent<CharacterController>();
         _dash = GetComponent<PlayerDash>();
         _slide = GetComponent<PlayerSlide>();
@@ -64,6 +66,7 @@ public class PlayerMovement : MonoBehaviour
         if (grounded) { _lastNormal = Vector3.zero; _steerLock = 0f; }
         Vector3 dash = _dash.GetDashDisplacement(dt);
         bool dashing = dash.sqrMagnitude > 0f;
+        _movementAudio.Dash(dashing);
 
         _slide.HandleSlide(_horizontalVelocity, wish, grounded, dashing, dt);
         if (_slide.IsSliding)
@@ -81,6 +84,7 @@ public class PlayerMovement : MonoBehaviour
         {
             if (sliding) _horizontalVelocity *= _slideJumpMultiplier;
             _verticalVelocity = _jumpSpeed;
+            _movementAudio.Jump();
             _jumpBufferTimer = _coyoteTimer = 0f;
             grounded = false;
         }
@@ -111,6 +115,7 @@ public class PlayerMovement : MonoBehaviour
         if (!_recoilSource) _recoilSource = GetComponentInChildren<PlayerWeapons>(true);
         if (_recoilSource) step += _recoilSource.ConsumeRecoil(dt);
         CollisionFlags flags = _controller.Move(step);
+        _movementAudio.Slide(_slide.IsSliding && !dashing, _slide.SlideVelocity.magnitude);
         if ((flags & CollisionFlags.Above) != 0 && _verticalVelocity > 0f)
             _verticalVelocity = 0f;
     }

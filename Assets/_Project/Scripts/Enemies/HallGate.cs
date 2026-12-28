@@ -228,20 +228,34 @@ public sealed class HallGate : MonoBehaviour
 
     void Update()
     {
-        if (manual && lever && handle && Time.deltaTime > 0f && !PauseMenu.IsPaused)
+        if (Time.deltaTime <= 0f || PauseMenu.IsPaused) return;
+
+        if (manual && handle && !opening && !cleared)
         {
-            if (!opening && !cleared && CanUseLever() && (UnityEngine.InputSystem.Keyboard.current != null && UnityEngine.InputSystem.Keyboard.current.eKey.wasPressedThisFrame))
+            if (!pulling)
             {
-                opening = true;
-                elapsed = 0f;
-                GateSound("GateOpen");
+                var keyboard = UnityEngine.InputSystem.Keyboard.current;
+                if (keyboard == null || !keyboard.eKey.wasPressedThisFrame || !CanUseLever())
+                    return;
+                pulling = true;
             }
-            if (opening || cleared)
-            {
-                leverTime = Mathf.MoveTowards(leverTime, 1f, Time.deltaTime * 2.5f);
-                handle.localRotation = Quaternion.Euler(Mathf.Lerp(-35f, 35f, Mathf.SmoothStep(0f,1f,leverTime)),0,0);
-            }
+
+            leverTime = Mathf.Min(1f, leverTime + Time.deltaTime / .5f);
+            // Both stops are in front of the plate. The grip swings out toward the player.
+            float angle = leverTime < .8f
+                ? Mathf.SmoothStep(-20f, -166f, leverTime / .8f)
+                : Mathf.SmoothStep(-166f, -160f, (leverTime - .8f) / .2f);
+            handle.localRotation = Quaternion.Euler(angle, 0, 0);
+            if (leverTime < 1f) return;
+
+            pulling = false;
+            indicator.sharedMaterial = activeLight;
+            opening = true;
+            elapsed = 0f;
+            GateSound("GateOpen");
+            return;
         }
+
         if (!opening)
             return;
 
@@ -267,46 +281,197 @@ public sealed class HallGate : MonoBehaviour
         onCleared.Invoke();
     }
 
+    readonly List<Material> finishes = new List<Material>();
+    Material iron, brass, red, amber, activeLight;
+    Renderer indicator;
+    Transform installation;
+    bool pulling;
+
+    Material Finish(Shader shader, Color color, float metal, float glow = 0f)
+    {
+        var mat = new Material(shader) { color = color };
+        mat.SetFloat("_Metallic", metal);
+        mat.SetFloat("_Smoothness", .37f);
+        if (glow > 0f)
+        {
+            mat.EnableKeyword("_EMISSION");
+            mat.SetColor("_EmissionColor", color.linear * glow);
+        }
+        finishes.Add(mat);
+        return mat;
+    }
+
+    static Transform Anchor(Transform parent, string label, Vector3 position)
+    {
+        Transform node = new GameObject(label).transform;
+        node.SetParent(parent, false);
+        node.localPosition = position;
+        return node;
+    }
+
+    static Renderer Part(Transform parent, string label, Vector3 position, Vector3 size,
+                         Material mat, bool solid = false, bool round = false)
+    {
+        var obj = GameObject.CreatePrimitive(round ? PrimitiveType.Cylinder : PrimitiveType.Cube);
+        obj.name = label;
+        obj.transform.SetParent(parent, false);
+        obj.transform.localPosition = position;
+        obj.transform.localScale = size;
+        if (round) obj.transform.localRotation = Quaternion.Euler(0, 0, 90);
+        var mesh = obj.GetComponent<Renderer>();
+        mesh.sharedMaterial = mat;
+        if (!solid)
+        {
+            Collider c = obj.GetComponent<Collider>();
+            c.enabled = false;
+            Destroy(c);
+        }
+        return mesh;
+    }
+
     void BuildLever()
     {
-        var root = new GameObject("Judgement • manual release");
-        lever = root.transform;
-        lever.SetParent(transform, true);
-        var cam = Camera.main;
-        Vector3 forward = gate.forward;
-        if (cam && Vector3.Dot(cam.transform.position - closed, forward) < 0f) forward = -forward;
-        Vector3 side = Vector3.Cross(Vector3.up, forward).normalized;
-        if (side.sqrMagnitude < .1f) side = Vector3.right;
-        var rend = gate.GetComponentInChildren<Renderer>();
-        float halfWidth = rend ? Mathf.Clamp(Vector3.Dot(rend.bounds.extents, new Vector3(Mathf.Abs(side.x),Mathf.Abs(side.y),Mathf.Abs(side.z))), .65f, 3f) : 1.2f;
-        Vector3 pos = closed + side * (halfWidth + .45f) + forward * .9f;
-        if (Physics.Raycast(pos + Vector3.up * 3f, Vector3.down, out RaycastHit floor, 12f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore)) pos.y = floor.point.y;
-        lever.SetPositionAndRotation(leverPoint ? leverPoint.position : pos, leverPoint ? leverPoint.rotation : Quaternion.LookRotation(forward));
-        var prefab = Resources.Load<GameObject>("KatJudgementLever");
-        if (!prefab) { Debug.LogError("KATABASIS: build lever prefab via KATABASIS menu.", this); return; }
-        var model = Instantiate(prefab, lever, false);
-        handle = model.transform.Find("Lever pivot");
-        if (!handle) Debug.LogError("KATABASIS: missing lever pivot", this);
+        // Use the hall markers. FBX local axes and the camera direction can both vary.
+        Transform center = null;
+        foreach (var t in GetComponentsInChildren<Transform>(true))
+            if (t.name == "Center") { center = t; break; }
+        Vector3 axis = center ? Vector3.ProjectOnPlane(closed - center.position, Vector3.up) : Vector3.zero;
+        Shader shader = Shader.Find("Universal Render Pipeline/Lit");
+        if (axis.sqrMagnitude < .01f || !shader)
+        {
+            Debug.LogWarning("HallGate: нет Center или URP/Lit. Включено открытие после боя.", this);
+            manual = false;
+            return;
+        }
+
+        installation = new GameObject("Judgement mechanism").transform;
+        installation.SetPositionAndRotation(closed, Quaternion.LookRotation(axis));
+        installation.SetParent(transform, true);
+        iron = Finish(shader, new Color(.19f,.21f,.27f), .45f);
+        brass = Finish(shader, new Color(.84f,.55f,.26f), .55f);
+        red = Finish(shader, new Color(.81f,.09f,.055f), .23f, .32f);
+        amber = Finish(shader, new Color(1f,.58f,.1f), .1f, 4f);
+        activeLight = Finish(shader, new Color(.26f,.91f,1f), .1f, 3f);
+
+        lever = Anchor(installation, "Wall switch", new Vector3(3.79f, 1.48f, -.06f));
+        if (leverPoint) lever.SetPositionAndRotation(leverPoint.position, leverPoint.rotation);
+        Part(lever,"Frame",Vector3.zero,new Vector3(.66f,1.14f,.14f),brass);
+        Part(lever,"Face",new Vector3(0,0,-.08f),new Vector3(.59f,1.07f,.06f),iron);
+        indicator = Part(lever,"Contact",new Vector3(0,.465f,-.12f),new Vector3(.32f,.048f,.025f),amber);
+        for (int i = -1; i <= 1; i += 2)
+        {
+            Part(lever,"Rail",new Vector3(i*.164f,0,-.122f),new Vector3(.04f,.78f,.035f),brass);
+            for (int j = -1; j <= 1; j += 2)
+                Part(lever,"Stud",new Vector3(i*.249f,j*.48f,-.12f),Vector3.one*.047f,brass);
+            Part(lever,"Down",new Vector3(i*.052f,-.445f,-.12f),new Vector3(.144f,.035f,.023f),amber)
+                .transform.localRotation = Quaternion.Euler(0,0,i*35f);
+        }
+        handle = Anchor(lever,"Lever pivot",new Vector3(0,0,-.19f));
+        Part(handle,"Axle",Vector3.zero,new Vector3(.145f,.24f,.145f),brass,false,true);
+        for (int i = -1; i <= 1; i += 2)
+        {
+            Part(handle,"Fork",new Vector3(i*.164f,.17f,0),new Vector3(.054f,.34f,.064f),brass);
+            Part(handle,"Cap",new Vector3(i*.247f,.34f,0),new Vector3(.129f,.024f,.129f),brass,false,true);
+        }
+        Part(handle,"Grip",new Vector3(0,.34f,0),new Vector3(.115f,.225f,.115f),red,false,true);
+        handle.localRotation = Quaternion.Euler(-20f,0,0);
+    }
+
+    void Start()
+    {
+        if (!installation) return;
+        Transform bench = Anchor(installation,"Armory",new Vector3(0,0,3.55f));
+        Part(bench,"Plinth",new Vector3(0,.43f,0),new Vector3(2.94f,.86f,.78f),iron,true);
+        Part(bench,"Rim",new Vector3(0,.87f,0),new Vector3(3.18f,.08f,.96f),brass,true);
+        Part(bench,"Bed",new Vector3(0,.93f,0),new Vector3(3.13f,.04f,.91f),iron,true);
+        for (int i = -1; i <= 1; i += 2)
+        {
+            Part(bench,"Inlay",new Vector3(i*.78f,.73f,-.4f),new Vector3(1.22f,.032f,.025f),amber);
+            Part(bench,"Trim",new Vector3(i*1.38f,.43f,-.4f),new Vector3(.07f,.86f,.035f),brass);
+        }
+        var lamp = Anchor(bench,"Armory light",new Vector3(0,2.4f,-.55f)).gameObject.AddComponent<Light>();
+        lamp.type = LightType.Point;
+        lamp.shadows = LightShadows.None;
+        lamp.range = 4f;
+        lamp.intensity = 5f;
+        lamp.color = new Color(1f,.84f,.65f);
+
+        // PlayerWeapons.Awake has already applied the player's materials, even during the intro.
+        var weapons = FindFirstObjectByType<PlayerWeapons>(FindObjectsInactive.Include);
+        if (!weapons) { Debug.LogWarning("HallGate: нет PlayerWeapons для витрины.",this); return; }
+        var parts = weapons.GetComponentsInChildren<MeshFilter>(true);
+        Display(bench, parts, "Stock", "Vesper", -.78f, 1.18f);
+        Display(bench, parts, "Gothic stock", "Vigil", .78f, 1.32f);
+    }
+
+    void Display(Transform bench, MeshFilter[] parts, string stock, string label, float x, float length)
+    {
+        // In both FBXs the stock's parent contains just the gun. CUSTOS is a sibling rig.
+        foreach (var part in parts)
+        {
+            if (part.name != stock || !part.transform.parent) continue;
+            Transform model = Instantiate(part.transform.parent, bench, false);
+            model.name = label + " • display";
+            model.localPosition = Vector3.zero;
+            model.localScale = Vector3.one;
+            // Lay the long local X axis across the table, with the narrow side vertical.
+            Bounds bounds = new Bounds();
+            bool first = true;
+            foreach (var f in model.GetComponentsInChildren<MeshFilter>(true))
+            {
+                if (!f.sharedMesh) continue;
+                f.gameObject.layer = bench.gameObject.layer;
+                var renderer = f.GetComponent<MeshRenderer>();
+                if (!renderer) continue;
+                renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
+                renderer.receiveShadows = true;
+                var b = f.sharedMesh.bounds;
+                var matrix = model.worldToLocalMatrix * f.transform.localToWorldMatrix;
+                for (int k = 0; k < 8; k++)
+                {
+                    Vector3 p = matrix.MultiplyPoint3x4(new Vector3(
+                        (k&1)==0 ? b.min.x : b.max.x, (k&2)==0 ? b.min.y : b.max.y,
+                        (k&4)==0 ? b.min.z : b.max.z));
+                    if (first) { bounds = new Bounds(p,Vector3.zero); first = false; }
+                    else bounds.Encapsulate(p);
+                }
+            }
+            if (first || bounds.size.x < .001f) { Destroy(model.gameObject); break; }
+            float scale = length / bounds.size.x;
+            bool flat = bounds.size.y < bounds.size.z;
+            float height = flat ? bounds.extents.y : bounds.extents.z;
+            model.localRotation = Quaternion.Euler(0,x < 0 ? 8f : 172f,flat ? 0f : 90f);
+            model.localScale = Vector3.one * scale;
+            model.localPosition = new Vector3(x,.952f + height * scale,0)
+                - model.localRotation * (bounds.center * scale);
+            model.gameObject.SetActive(true);
+            return;
+        }
+        Debug.LogWarning("HallGate: не найден приклад " + label, this);
     }
 
     bool CanUseLever()
     {
         var cam = Camera.main;
-        if (!cam || !lever || !handle || Cursor.lockState != CursorLockMode.Locked) return false;
-        Vector3 delta = lever.position + Vector3.up - cam.transform.position;
-        if (delta.magnitude > 2.5f || Vector3.Dot(cam.transform.forward, delta.normalized) < .75f) return false;
-        return !Physics.Raycast(cam.transform.position, delta.normalized, delta.magnitude - .2f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+        if (!cam || !handle || Cursor.lockState != CursorLockMode.Locked) return false;
+        Vector3 delta = handle.position - cam.transform.position;
+        if (delta.magnitude > 2.5f || Vector3.Dot(cam.transform.forward, delta.normalized) < .82f) return false;
+        return !Physics.Raycast(cam.transform.position, delta.normalized, delta.magnitude - .08f,
+            Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
     }
 
     void OnGUI()
     {
-        if (!manual || opening || cleared || PauseMenu.IsPaused || !CanUseLever()) return;
-        GUI.Label(new Rect(Screen.width*.5f-100,Screen.height*.5f+35,200,30), "[E] Open Judgement Gate");
+        if (!manual || opening || pulling || cleared || PauseMenu.IsPaused || !CanUseLever()) return;
+        var style = new GUIStyle(GUI.skin.box) { alignment = TextAnchor.MiddleCenter, fontSize = 17 };
+        GUI.Box(new Rect(Screen.width*.5f-112,Screen.height*.5f+35,224,36), "[E]  Потянуть рычаг", style);
     }
 
     void OnDestroy()
     {
         StopAllCoroutines();
+        if (installation) Destroy(installation.gameObject);
+        foreach (var mat in finishes) if (mat) Destroy(mat);
 
         foreach (var slot in slots)
         {

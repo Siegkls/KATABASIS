@@ -226,8 +226,130 @@ public sealed class HallGate : MonoBehaviour
         );
     }
 
+    Transform rightHand;
+    AnimationClip gripClip;
+    PlayerWeapons operatorWeapons;
+    Camera eyes;
+    Vector3 originalPosition;
+    Quaternion originalRotation;
+    float originalFov;
+    readonly List<Behaviour> frozen = new List<Behaviour>();
+
+    void PrepareHand(PlayerWeapons weapons)
+    {
+        operatorWeapons = weapons;
+        var prefab = Resources.Load<GameObject>("CustosLeverRight");
+        if (!prefab) { Debug.LogWarning("Нет CustosLeverRight.fbx",this); return; }
+        rightHand = Anchor(installation,"Right hand grip",Vector3.zero);
+        rightHand.gameObject.SetActive(false);
+        var rig = Instantiate(prefab,rightHand,false);
+        var anim = rig.GetComponent<Animation>();
+        if (anim)
+        {
+            anim.enabled = false;
+            gripClip = anim.clip;
+            foreach (AnimationState take in anim)
+                if (take.clip && (!gripClip || take.clip.length>gripClip.length)) gripClip=take.clip;
+        }
+        var root=rig.transform;
+        var origin=root.Find("Eye");
+        var forward=root.Find("Forward");
+        var sky=root.Find("Sky");
+        if (!gripClip || !origin || !forward || !sky)
+        {
+            Debug.LogWarning("CustosLeverRight: проверь импорт Legacy и метки.",this);
+            gripClip=null;
+            return;
+        }
+        Vector3 axis=forward.localPosition-origin.localPosition;
+        root.localRotation=Quaternion.Inverse(Quaternion.LookRotation(axis,sky.localPosition-origin.localPosition));
+        root.localScale=Vector3.one*(2f/axis.magnitude);
+        root.localPosition=-(root.localRotation*origin.localPosition)*root.localScale.x;
+        weapons.StyleGauntlet(root);
+    }
+
+    void Freeze(Behaviour component)
+    {
+        if (!component || !component.enabled) return;
+        frozen.Add(component);
+        component.enabled=false;
+    }
+
+    bool BeginPull()
+    {
+        leverTime=0;
+        if (!gripClip || !operatorWeapons) return true; // Keep the exit usable if an asset is missing.
+        if (!operatorWeapons.CanPullLever) return false;
+        eyes=operatorWeapons.GetComponent<Camera>();
+        if (!eyes) return true;
+        operatorWeapons.SetLeverUse(true);
+        originalPosition=eyes.transform.localPosition;
+        originalRotation=eyes.transform.localRotation;
+        originalFov=eyes.fieldOfView;
+        Freeze(eyes.GetComponentInParent<PlayerMovement>());
+        Freeze(eyes.GetComponentInParent<PlayerSlide>());
+        Freeze(eyes.GetComponentInParent<PlayerLook>());
+        return true;
+    }
+
+    static float Ease(float from,float to,float t)
+    {
+        return Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(from,to,t));
+    }
+
+    void PosePull(float t)
+    {
+        float focus=Ease(0,.27f,t)*(1-Ease(1.21f,1.49f,t));
+        operatorWeapons.LowerForLever(Ease(0,.19f,t)*(1-Ease(1.28f,1.49f,t)));
+        Vector3 grip=handle.TransformPoint(Vector3.up*.34f);
+        float y=lever.InverseTransformPoint(grip).y;
+        Vector3 close=lever.TransformPoint(new Vector3(-.14f,y*.48f,-.94f));
+        var parent=eyes.transform.parent;
+        Vector3 start=parent ? parent.TransformPoint(originalPosition) : originalPosition;
+        Quaternion startRot=parent ? parent.rotation*originalRotation : originalRotation;
+        eyes.transform.SetPositionAndRotation(Vector3.Lerp(start,close,focus),
+            Quaternion.Slerp(startRot,lever.rotation*Quaternion.Euler(0,10,0),focus));
+        eyes.fieldOfView=Mathf.Lerp(originalFov,64f,focus);
+
+        // The socket follows the grip centre, but the wrist does not inherit the 140° rotation.
+        float reach=Ease(.19f,.43f,t)*(1-Ease(1.13f,1.36f,t));
+        float curl=Ease(.43f,.55f,t)*(1-Ease(1.01f,1.13f,t));
+        rightHand.gameObject.SetActive(reach>0f);
+        if (reach<=0) return;
+        Vector3 away=lever.rotation*new Vector3(.39f,-.38f,-.55f);
+        Vector3 arc=lever.up*(.20f*Mathf.Sin(reach*Mathf.PI));
+        rightHand.SetPositionAndRotation(grip+away*(1-reach)+arc,
+            lever.rotation*Quaternion.Euler(-14f-24f*y,0,0));
+        gripClip.SampleAnimation(rightHand.GetChild(0).gameObject,curl*gripClip.length);
+    }
+
+    void ReleaseControl()
+    {
+        if (rightHand) rightHand.gameObject.SetActive(false);
+        if (eyes)
+        {
+            eyes.transform.SetLocalPositionAndRotation(originalPosition,originalRotation);
+            eyes.fieldOfView=originalFov;
+            if (operatorWeapons) operatorWeapons.SetLeverUse(false);
+            eyes=null;
+        }
+        if (!PenitentHealth.PlayerDead)
+            foreach (var b in frozen) if (b) b.enabled=true;
+        frozen.Clear();
+    }
+
+    void OnDisable()
+    {
+        if (!pulling) return;
+        ReleaseControl();
+        pulling=false;
+        if (handle) handle.localRotation=Quaternion.Euler(-20,0,0);
+        if (indicator) indicator.sharedMaterial=amber;
+    }
+
     void Update()
     {
+        if (pulling && PenitentHealth.PlayerDead) { ReleaseControl(); pulling=false; return; }
         if (Time.deltaTime <= 0f || PauseMenu.IsPaused) return;
 
         if (manual && handle && !opening && !cleared)
@@ -237,19 +359,24 @@ public sealed class HallGate : MonoBehaviour
                 var keyboard = UnityEngine.InputSystem.Keyboard.current;
                 if (keyboard == null || !keyboard.eKey.wasPressedThisFrame || !CanUseLever())
                     return;
+                if (!BeginPull()) return;
                 pulling = true;
             }
 
-            leverTime = Mathf.Min(1f, leverTime + Time.deltaTime / .5f);
+            leverTime += Time.deltaTime;
+            float travel = Mathf.Clamp01((leverTime - (eyes ? .55f : 0f)) / .46f);
             // Both stops are in front of the plate. The grip swings out toward the player.
-            float angle = leverTime < .8f
-                ? Mathf.SmoothStep(-20f, -166f, leverTime / .8f)
-                : Mathf.SmoothStep(-166f, -160f, (leverTime - .8f) / .2f);
+            float angle = travel < .8f
+                ? Mathf.SmoothStep(-20f, -166f, travel / .8f)
+                : Mathf.SmoothStep(-166f, -160f, (travel - .8f) / .2f);
             handle.localRotation = Quaternion.Euler(angle, 0, 0);
-            if (leverTime < 1f) return;
+            if (eyes) PosePull(leverTime);
+            if (travel < 1f) return;
+            indicator.sharedMaterial = activeLight;
+            if (eyes && leverTime < 1.49f) return;
+            ReleaseControl();
 
             pulling = false;
-            indicator.sharedMaterial = activeLight;
             opening = true;
             elapsed = 0f;
             GateSound("GateOpen");
@@ -374,7 +501,7 @@ public sealed class HallGate : MonoBehaviour
             Part(handle,"Fork",new Vector3(i*.164f,.17f,0),new Vector3(.054f,.34f,.064f),brass);
             Part(handle,"Cap",new Vector3(i*.247f,.34f,0),new Vector3(.129f,.024f,.129f),brass,false,true);
         }
-        Part(handle,"Grip",new Vector3(0,.34f,0),new Vector3(.115f,.225f,.115f),red,false,true);
+        Part(handle,"Grip",new Vector3(0,.34f,0),new Vector3(.06f,.225f,.06f),red,false,true);
         handle.localRotation = Quaternion.Euler(-20f,0,0);
     }
 
@@ -427,6 +554,7 @@ public sealed class HallGate : MonoBehaviour
         // PlayerWeapons.Awake has already applied the player's materials, even during the intro.
         var weapons = FindFirstObjectByType<PlayerWeapons>(FindObjectsInactive.Include);
         if (!weapons) { Debug.LogWarning("HallGate: нет PlayerWeapons для витрины.",this); return; }
+        PrepareHand(weapons);
         var parts = weapons.GetComponentsInChildren<MeshFilter>(true);
         Display(weapons, bench, parts, "Stock", "Vesper", -.78f, 1.18f);
         Display(weapons, bench, parts, "Gothic stock", "Vigil", .78f, 1.32f);
@@ -485,6 +613,7 @@ public sealed class HallGate : MonoBehaviour
     bool CanUseLever()
     {
         var cam = Camera.main;
+        if (operatorWeapons && !operatorWeapons.CanPullLever) return false;
         if (!cam || !handle || Cursor.lockState != CursorLockMode.Locked) return false;
         Vector3 delta = handle.position - cam.transform.position;
         if (delta.magnitude > 2.5f || Vector3.Dot(cam.transform.forward, delta.normalized) < .82f) return false;

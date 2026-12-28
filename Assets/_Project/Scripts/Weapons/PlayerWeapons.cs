@@ -561,8 +561,31 @@ public class PlayerWeapons : MonoBehaviour
         _drum.localRotation=_drumRest*Quaternion.AngleAxis(angle,Vector3.right);
     }
 
+    bool _usingLever;
+    public bool CanPullLever => isActiveAndEnabled && !_usingLever && !_punching &&
+        (_awaitingPickup || _state==State.Ready) && !PenitentHealth.PlayerDead;
+
+    public void SetLeverUse(bool active)
+    {
+        _usingLever=active;
+        _queuedShot=false;
+        if (active)
+        {
+            RemoveKick();
+            StopAim();
+            if (_flash) _flash.enabled=false;
+        }
+        else LowerForLever(0f);
+    }
+
+    public void LowerForLever(float amount)
+    {
+        if (_view) _view.localPosition=new Vector3(.1f,-1.15f,0)*amount;
+    }
+
     private void LateUpdate()
     {
+        if (_usingLever) return;
         float dt=Time.deltaTime;
         bool captured=!PauseMenu.IsPaused && Cursor.lockState==CursorLockMode.Locked && dt>0 && Application.isFocused;
         if (!captured || !_lastCaptured) {
@@ -704,6 +727,13 @@ public class PlayerWeapons : MonoBehaviour
         root.localRotation = Quaternion.Inverse(Quaternion.LookRotation(axis,sky.localPosition-eye.localPosition));
         root.localScale = Vector3.one / axis.magnitude;
         root.localPosition = -(root.localRotation * eye.localPosition) / axis.magnitude;
+        StyleGauntlet(root);
+        _swing = Resources.Load<AudioClip>("CustosSwing");
+        _impact = Resources.Load<AudioClip>("CustosImpact");
+    }
+
+    public void StyleGauntlet(Transform root)
+    {
         // Reuse the equipped gauntlet's finishes by name, independent of material slot order.
         var palette = new System.Collections.Generic.Dictionary<string,Material>();
         foreach (var skin in _view.GetComponentsInChildren<SkinnedMeshRenderer>(true))
@@ -723,8 +753,6 @@ public class PlayerWeapons : MonoBehaviour
             mesh.shadowCastingMode = ShadowCastingMode.Off;
             if (mesh is SkinnedMeshRenderer skin) skin.updateWhenOffscreen = true;
         }
-        _swing = Resources.Load<AudioClip>("CustosSwing");
-        _impact = Resources.Load<AudioClip>("CustosImpact");
     }
 
     bool TickPunch(float dt)
@@ -907,6 +935,7 @@ public class PlayerWeapons : MonoBehaviour
 
     private void OnGUI()
     {
+        if (_usingLever) return;
         if (Event.current.type==EventType.Repaint)
         {
             int slot=PickupInSight();

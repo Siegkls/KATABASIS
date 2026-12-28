@@ -19,6 +19,7 @@ public class PlayerSlide : MonoBehaviour
     [SerializeField] private float _minStartSpeed = 4f;
     [SerializeField] private float _minSlideSpeed = 3f;
     [SerializeField] private float _slideFriction = 14f;
+    [SerializeField, Range(.1f,1f)] private float _slideFrictionScale = .5f;
     [SerializeField] private float _slideCooldown = 0.7f;
 
     [Header("Скольжение по склонам")]
@@ -91,21 +92,20 @@ public class PlayerSlide : MonoBehaviour
 
         bool moving = wish.sqrMagnitude > 0.04f;
         bool fast = velocity.sqrMagnitude >= _minStartSpeed * _minStartSpeed;
-        if (_slideAction.WasPressedThisFrame() && !IsSliding)
+        if (_slideAction.WasPressedThisFrame() && !IsSliding && grounded)
             _request = moving || fast ? _slideBuffer : 0.08f;
         if (!moving && !fast && !_slideAction.IsPressed()) _request = 0f;
 
         if (IsSliding && !grounded) StopSlide();
 
-        // Если WASD уже зажата, не требуем предварительного разгона.
-        // Без ввода разрешаем подкат по остаточной инерции.
-        if (!IsSliding && _request > 0f && grounded && _cooldownTimer <= 0f && (moving || fast))
+        // Подкат требует предварительного разгона и ввода направления.
+        if (!IsSliding && _request > 0f && grounded && _cooldownTimer <= 0f && fast && moving)
         {
             Vector3 direction = moving ? wish.normalized : velocity.normalized;
-            float speed = Mathf.Max(_slideSpeed, Vector3.Dot(velocity, direction));
+            float speed = Mathf.Min(_slideSpeed, Mathf.Max(_minStartSpeed, Vector3.Dot(velocity, direction)) + 2f);
             SlideVelocity = direction * Mathf.Min(speed, _maxSlideSpeed);
             _request = 0f;
-            _cooldownTimer = _slideCooldown;
+            _cooldownTimer = Mathf.Max(_slideCooldown, 1.05f);
             IsSliding = true;
         }
 
@@ -113,7 +113,7 @@ public class PlayerSlide : MonoBehaviour
         {
             Vector3 downhill = Vector3.ProjectOnPlane(Vector3.down, _normal);
             downhill.y = 0f;
-            Vector3 v = Vector3.MoveTowards(SlideVelocity, Vector3.zero, _slideFriction * dt);
+            Vector3 v = Vector3.MoveTowards(SlideVelocity, Vector3.zero, _slideFriction * _slideFrictionScale * dt);
             SlideVelocity = Vector3.ClampMagnitude(v + downhill * (_slopeAcceleration * dt),
                 _maxSlideSpeed);
             if (SlideVelocity.magnitude < _minSlideSpeed) StopSlide();
@@ -130,6 +130,7 @@ public class PlayerSlide : MonoBehaviour
 
     public void StopSlide()
     {
+        if (IsSliding) _cooldownTimer = Mathf.Max(_cooldownTimer, .35f);
         IsSliding = false;
         _request = 0f;
     }

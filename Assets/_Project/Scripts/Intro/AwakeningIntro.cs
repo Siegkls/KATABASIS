@@ -16,6 +16,10 @@ public sealed class AwakeningIntro : MonoBehaviour
     [SerializeField, Range(0,1)] float volume=.8f;
     [SerializeField] UnityEvent onAwakened=new UnityEvent();
 
+    [Header("Музыка уровня")]
+    [SerializeField] AudioClip levelMusic;
+    [SerializeField, Range(0,1)] float musicVolume=.23f;
+
     [Header("Первое оружие")]
     [SerializeField] Transform pistolPickupPoint;
     [SerializeField] float pickupDistancePastBridge=2.5f;
@@ -33,7 +37,7 @@ public sealed class AwakeningIntro : MonoBehaviour
     Collider[] heartColliders;
     bool[] collisionWasOn;
     GameObject seal;
-    AudioSource mechanism, beat;
+    AudioSource mechanism, beat, levelMusicSource;
     AudioClip wake, click, thump;
     readonly List<Behaviour> controls=new List<Behaviour>();
     readonly List<Behaviour> hidden=new List<Behaviour>();
@@ -86,6 +90,7 @@ public sealed class AwakeningIntro : MonoBehaviour
         click=Resources.Load<AudioClip>("KatWake/Lock");
         thump=Resources.Load<AudioClip>("KatWake/Pulse");
         mechanism=Source(); beat=Source();
+        StartLevelMusic();
         if(wake) mechanism.PlayOneShot(wake);
         MoveLock();
         Freeze(eye.GetComponent<PlayerWeapons>(),hidden);
@@ -109,6 +114,18 @@ public sealed class AwakeningIntro : MonoBehaviour
         }
         nextBeat=3.45f;
         started=true;
+    }
+
+    void StartLevelMusic()
+    {
+        var clip=levelMusic ? levelMusic : Resources.Load<AudioClip>("KatMusic/Awakening");
+        if(!clip) { Debug.LogWarning("Awakening music: add Resources/KatMusic/Awakening.mp3",this); return; }
+        var music=new GameObject("Awakening Level Music");
+        UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(music,gameObject.scene);
+        var source=music.AddComponent<AudioSource>();
+        source.playOnAwake=false; source.spatialBlend=0f; source.loop=true;
+        source.volume=musicVolume; source.priority=80; source.bypassReverbZones=true;
+        source.clip=clip; levelMusicSource=source;
     }
 
     static float S(float x,float a,float b) => Mathf.SmoothStep(0,1,Mathf.InverseLerp(a,b,x));
@@ -142,6 +159,7 @@ public sealed class AwakeningIntro : MonoBehaviour
         if(phase==Phase.Wake && time>=9.6f) {
             eye.localPosition=rest;eye.localRotation=restRot;
             phase=Phase.Walk;time=0;Release(controls);
+            if(levelMusicSource) levelMusicSource.Play();
         }
         if(phase==Phase.Walk) {
             var diff=heart.position-eye.position;
@@ -155,6 +173,7 @@ public sealed class AwakeningIntro : MonoBehaviour
                 rest=eye.localPosition;restRot=eye.localRotation;
                 socketStart=heart.position;socketSize=heart.localScale;
                 MoveLock();time=0;phase=Phase.Install;
+                if(levelMusicSource) levelMusicSource.Pause();
             }
         }
         if(phase==Phase.Install && !latched && time>=1.56f) {
@@ -197,6 +216,7 @@ public sealed class AwakeningIntro : MonoBehaviour
         if(phase==Phase.Done) return;
         if(phase==Phase.Walk && eye) { rest=eye.localPosition;restRot=eye.localRotation; }
         phase=Phase.Done;
+        if(levelMusicSource) { levelMusicSource.UnPause(); if(!levelMusicSource.isPlaying) levelMusicSource.Play(); }
         if(!latched && click) { mechanism.Stop();mechanism.PlayOneShot(click); }
         if(heart) heart.gameObject.SetActive(false);
         if(heartLight) heartLight.intensity=0;

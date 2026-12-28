@@ -10,6 +10,7 @@ public sealed class PlayerFootsteps : MonoBehaviour
     [SerializeField, Min(0)] float dashSilence=.22f;
     CharacterController body;
     AudioSource source;
+    AudioSource tail;
     AudioClip landing;
     readonly AudioClip[] boots=new AudioClip[4];
     PlayerSlide slide;
@@ -26,7 +27,28 @@ public sealed class PlayerFootsteps : MonoBehaviour
         child.transform.SetParent(transform,false);
         source=child.AddComponent<AudioSource>();
         source.playOnAwake=false;
-        source.spatialBlend=0f;
+        source.spatialBlend=.65f;
+        source.minDistance=.7f;
+        source.maxDistance=8f;
+        source.dopplerLevel=0f;
+        source.rolloffMode=AudioRolloffMode.Logarithmic;
+        source.reverbZoneMix=.85f;
+        child.transform.localPosition=body.center-Vector3.up*(body.height*.5f-.12f);
+        var reflection=new GameObject("Footstep room tail");
+        reflection.transform.SetParent(child.transform,false);
+        tail=reflection.AddComponent<AudioSource>();
+        tail.playOnAwake=false;
+        tail.spatialBlend=1f;
+        tail.dopplerLevel=0f;
+        tail.minDistance=1f;
+        tail.maxDistance=12f;
+        var low=reflection.AddComponent<AudioLowPassFilter>();
+        low.cutoffFrequency=1300f;
+        var echo=reflection.AddComponent<AudioEchoFilter>();
+        echo.delay=85f;
+        echo.decayRatio=.25f;
+        echo.dryMix=0f;
+        echo.wetMix=.65f;
         for(int i=0;i<boots.Length;i++) {
             boots[i]=Resources.Load<AudioClip>("Boots/Boot"+(i+1));
             if(!boots[i]) Debug.LogWarning("Нет Resources/Boots/Boot"+(i+1),this);
@@ -57,7 +79,10 @@ public sealed class PlayerFootsteps : MonoBehaviour
         }
         if(touchedGround && air>.14f && fallSpeed>2f && landing) {
             source.pitch=1f;
-            source.PlayOneShot(landing,landingVolume*Mathf.Lerp(.48f,1f,Mathf.InverseLerp(2,12,fallSpeed)));
+            float gain=landingVolume*Mathf.Lerp(.32f,.85f,Mathf.InverseLerp(2,12,fallSpeed));
+            source.PlayOneShot(landing,gain);
+            tail.pitch=1f;
+            tail.PlayOneShot(landing,gain*.18f);
             nextStep=Time.time+.17f;
             distance=0;
         }
@@ -78,7 +103,12 @@ public sealed class PlayerFootsteps : MonoBehaviour
         nextStep=Time.time+.2f;
         last=(last+Random.Range(1,boots.Length))%boots.Length;
         source.pitch=Random.Range(.95f,1.045f);
-        if(boots[last]) source.PlayOneShot(boots[last],stepVolume*Mathf.Lerp(.72f,1f,run)*(slide && slide.IsCrouching ? .55f : 1f));
+        if(boots[last]) {
+            float gain=stepVolume*Mathf.Lerp(.55f,.88f,run)*(slide && slide.IsCrouching ? .55f : 1f)*Random.Range(.86f,1.05f);
+            source.PlayOneShot(boots[last],gain);
+            tail.pitch=source.pitch;
+            tail.PlayOneShot(boots[last],gain*.16f);
+        }
     }
 
     void OnDestroy() { if(source) Destroy(source.gameObject); }

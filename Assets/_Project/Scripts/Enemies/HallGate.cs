@@ -377,9 +377,36 @@ public sealed class HallGate : MonoBehaviour
         handle.localRotation = Quaternion.Euler(-20f,0,0);
     }
 
+    // Metres from the gate along the hall axis. Keep the fine FBX trim out of shadow atlases.
+    void LightFoundry()
+    {
+        Color molten = new Color(1f, .31f, .085f);
+        Color moon = new Color(.41f, .69f, 1f);
+        FoundryLight("Threshold", new Vector3(0, 4, 8), moon, 9f, 12f);
+        FoundryLight("Pour", new Vector3(0, 3, 19.2f), molten, 8f, 16f);
+        FoundryLight("Crucible", new Vector3(0, 3, 24.8f), molten, 8f, 16f);
+        FoundryLight("Rose", new Vector3(0, 5, 33), new Color(1f,.59f,.27f), 10f, 16f);
+        for (int side = -1; side <= 1; side += 2)
+        {
+            FoundryLight("Gallery", new Vector3(side*10, 7, 16), moon, 12f, 32f);
+            FoundryLight("Gallery", new Vector3(side*10, 7, 28), moon, 12f, 32f);
+        }
+    }
+
+    void FoundryLight(string label, Vector3 position, Color tint, float radius, float intensity)
+    {
+        Light lamp = Anchor(installation, label, position).gameObject.AddComponent<Light>();
+        lamp.type = LightType.Point;
+        lamp.shadows = LightShadows.None;
+        lamp.color = tint;
+        lamp.range = radius;
+        lamp.intensity = intensity;
+    }
+
     void Start()
     {
         if (!installation) return;
+        LightFoundry();
         Transform bench = Anchor(installation,"Armory",new Vector3(0,0,3.55f));
         Part(bench,"Plinth",new Vector3(0,.43f,0),new Vector3(2.94f,.86f,.78f),iron,true);
         Part(bench,"Rim",new Vector3(0,.87f,0),new Vector3(3.18f,.08f,.96f),brass,true);

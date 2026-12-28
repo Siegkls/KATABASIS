@@ -296,6 +296,7 @@ public class PlayerWeapons : MonoBehaviour
         if (_tocsin && !_drum)
             Debug.LogWarning("Tocsin: не найден Eclipse. Проверь иерархию модели.",this);
         SetupView();
+        PreparePunch();
         _awakeningLoadout=GetComponentInParent<AwakeningIntro>()!=null && _guns[RevolverSlot]!=null;
         if (_awakeningLoadout) {
             _awaitingPickup=true; _index=_wanted=RevolverSlot; return;
@@ -447,6 +448,7 @@ public class PlayerWeapons : MonoBehaviour
 
     private void OnDisable()
     {
+        EndPunch();
         RemoveKick();
         _rise=_kick=Vector2.zero;
         _vigilPending=_vigilHeld=Vector2.zero;
@@ -517,7 +519,7 @@ public class PlayerWeapons : MonoBehaviour
     private void LateUpdate()
     {
         float dt=Time.deltaTime;
-        bool captured=Cursor.lockState==CursorLockMode.Locked && dt>0 && Application.isFocused;
+        bool captured=!PauseMenu.IsPaused && Cursor.lockState==CursorLockMode.Locked && dt>0 && Application.isFocused;
         if (!captured || !_lastCaptured) {
             if (!captured) StopAim();
             // Pause freezes aim and the recoil clock.
@@ -527,9 +529,10 @@ public class PlayerWeapons : MonoBehaviour
             if (_flash) _flash.enabled=false;
             return;
         }
-        if (_awaitingPickup) { TickPickup(); return; }
         ApplyKick(dt);
         _lightTime-=dt; _marker-=dt;
+        if (TickPunch(dt)) return;
+        if (_awaitingPickup) { TickPickup(); return; }
         float old=_time; _time+=dt;
         float carry=0f;
         bool pressed=_fire.WasPressedThisFrame();
@@ -611,6 +614,137 @@ public class PlayerWeapons : MonoBehaviour
         if (_lastReport>=0 && i>=_lastReport) i++;
         _lastReport=i;
         return _vigilReports[i];
+    }
+
+    [Header("Кулак CUSTOS")]
+    [SerializeField, Min(1)] int _punchDamage = 60;
+    [SerializeField, Range(.5f, 3f)] float _punchReach = 1.85f;
+    const float Contact = 13f/60f, PunchDuration = 32f/60f;
+    InputAction _melee;
+    Transform _punchView;
+    GameObject _fist;
+    AnimationClip _strike;
+    AudioClip _swing, _impact;
+    float _punchTime;
+    bool _punching;
+
+    void PreparePunch()
+    {
+        _melee = InputSystem.actions.FindAction("Player/Melee");
+        var prefab = Resources.Load<GameObject>("CustosPunch");
+        if (!prefab) { Debug.LogWarning("Нет CustosPunch.fbx", this); return; }
+        _punchView = new GameObject("Punch View").transform;
+        _punchView.SetParent(transform,false);
+        _fist = Instantiate(prefab, _punchView, false);
+        _fist.SetActive(false);
+        var anim = _fist.GetComponent<Animation>();
+        if (anim)
+        {
+            anim.enabled = false;
+            _strike = anim.clip;
+            foreach (AnimationState take in anim)
+                if (take.clip && (!_strike || take.clip.length > _strike.length)) _strike = take.clip;
+        }
+        Transform root = _fist.transform;
+        var eye = root.Find("Eye");
+        var front = root.Find("Forward");
+        var sky = root.Find("Sky");
+        if (!_strike || !eye || !front || !sky)
+        {
+            Debug.LogError("CustosPunch: проверь импорт Legacy и метки камеры.", this);
+            _strike = null;
+            return;
+        }
+        Vector3 axis = front.localPosition - eye.localPosition;
+        root.localRotation = Quaternion.Inverse(Quaternion.LookRotation(axis,sky.localPosition-eye.localPosition));
+        root.localScale = Vector3.one / axis.magnitude;
+        root.localPosition = -(root.localRotation * eye.localPosition) / axis.magnitude;
+        // Reuse the equipped gauntlet's finishes by name, independent of material slot order.
+        var palette = new System.Collections.Generic.Dictionary<string,Material>();
+        foreach (var skin in _view.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+            foreach (var mat in skin.sharedMaterials)
+                if (mat) palette[mat.name.Split('.')[0].Replace(" (Instance)","")] = mat;
+        foreach (var mesh in root.GetComponentsInChildren<Renderer>(true))
+        {
+            var slots = mesh.sharedMaterials;
+            for (int i=0; i<slots.Length; i++)
+            {
+                if (!slots[i]) continue;
+                string key = slots[i].name.Split('.')[0];
+                if (_finishes.TryGetValue(key,out var finish) || palette.TryGetValue(key,out finish))
+                    slots[i] = finish;
+            }
+            mesh.sharedMaterials = slots;
+            mesh.shadowCastingMode = ShadowCastingMode.Off;
+            if (mesh is SkinnedMeshRenderer skin) skin.updateWhenOffscreen = true;
+        }
+        _swing = Resources.Load<AudioClip>("CustosSwing");
+        _impact = Resources.Load<AudioClip>("CustosImpact");
+    }
+
+    bool TickPunch(float dt)
+    {
+        if (!_punching)
+        {
+            if (!_strike || (!_awaitingPickup && _state!=State.Ready && _state!=State.Fire)) return false;
+            bool pressed = _melee != null ? _melee.WasPressedThisFrame()
+                : Keyboard.current != null && Keyboard.current.fKey.wasPressedThisFrame;
+            if (!pressed) return false;
+            _punching = true;
+            _punchTime = 0;
+            _queuedShot = false;
+            _fist.SetActive(true);
+            _lightTime = 0;
+            if (_flash) _flash.enabled = false;
+            Sound(_swing,.57f);
+        }
+        float previous = _punchTime;
+        _punchTime += dt;
+        if (previous < Contact && _punchTime >= Contact) PunchContact();
+        if (_punchTime >= PunchDuration)
+        {
+            EndPunch();
+            if (!_awaitingPickup) { Enter(State.Ready); Animate(); }
+            return true;
+        }
+        float u = _punchTime / PunchDuration;
+        float hide = Mathf.SmoothStep(0,1,Mathf.Clamp01(u/.17f)) *
+                     Mathf.SmoothStep(0,1,Mathf.Clamp01((1-u)/.24f));
+        _view.localPosition = new Vector3(.16f,-.94f,0)*hide;
+        if (u>.15f) StopAim();
+        float depth = Mathf.Tan(27f*Mathf.Deg2Rad)/Mathf.Tan(_cam.fieldOfView*.5f*Mathf.Deg2Rad);
+        _punchView.localScale = new Vector3(1,1,depth);
+        _strike.SampleAnimation(_fist,u*_strike.length);
+        return true;
+    }
+
+    void EndPunch()
+    {
+        if (!_punching) return;
+        _punching = false;
+        if (_fist) _fist.SetActive(false);
+        if (_view) _view.localPosition = Vector3.zero;
+    }
+
+    void PunchContact()
+    {
+        // A small fan of sight lines makes close hits forgiving without hitting through cover.
+        Vector3 origin = transform.position;
+        for (int i=0; i<=8; i++)
+        {
+            float angle = i*Mathf.PI/4f;
+            Vector3 direction = transform.forward;
+            if (i>0) direction = (direction + .145f*(transform.right*Mathf.Cos(angle)
+                                               + transform.up*Mathf.Sin(angle))).normalized;
+            if (!Physics.Raycast(origin,direction,out var hit,_punchReach,_hitMask,QueryTriggerInteraction.Ignore))
+                continue;
+            var target = hit.collider.GetComponentInParent<IShotReceiver>();
+            if (target == null || (_player && hit.collider.transform.IsChildOf(_player.transform))) continue;
+            target.ReceiveShot(_punchDamage,hit.point,direction);
+            _marker = .15f;
+            Sound(_impact ? _impact : _hit,.86f);
+            return;
+        }
     }
 
     private void Shoot(bool dual)
@@ -729,7 +863,7 @@ public class PlayerWeapons : MonoBehaviour
     private void OnGUI()
     {
         if (_awaitingPickup) {
-            if (CanTakePickup() && Cursor.lockState==CursorLockMode.Locked && !PauseMenu.IsPaused)
+            if (!_punching && CanTakePickup() && Cursor.lockState==CursorLockMode.Locked && !PauseMenu.IsPaused)
                 GUI.Label(new Rect(Screen.width*.5f-100,Screen.height*.62f,240,30),"[E]  TOCSIN");
             return;
         }

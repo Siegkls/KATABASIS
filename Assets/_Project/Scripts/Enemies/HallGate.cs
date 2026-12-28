@@ -353,8 +353,9 @@ public sealed class HallGate : MonoBehaviour
         amber = Finish(shader, new Color(1f,.58f,.1f), .1f, 4f);
         activeLight = Finish(shader, new Color(.26f,.91f,1f), .1f, 3f);
 
-        lever = Anchor(installation, "Wall switch", new Vector3(3.79f, 1.48f, -.06f));
+        lever = Anchor(installation, "Wall switch", new Vector3(3.79f, 2f, -.12f));
         if (leverPoint) lever.SetPositionAndRotation(leverPoint.position, leverPoint.rotation);
+        Part(lever,"Spacer",new Vector3(0,0,.095f),new Vector3(.56f,1.04f,.10f),iron);
         Part(lever,"Frame",Vector3.zero,new Vector3(.66f,1.14f,.14f),brass);
         Part(lever,"Face",new Vector3(0,0,-.08f),new Vector3(.59f,1.07f,.06f),iron);
         indicator = Part(lever,"Contact",new Vector3(0,.465f,-.12f),new Vector3(.32f,.048f,.025f),amber);
@@ -427,11 +428,11 @@ public sealed class HallGate : MonoBehaviour
         var weapons = FindFirstObjectByType<PlayerWeapons>(FindObjectsInactive.Include);
         if (!weapons) { Debug.LogWarning("HallGate: нет PlayerWeapons для витрины.",this); return; }
         var parts = weapons.GetComponentsInChildren<MeshFilter>(true);
-        Display(bench, parts, "Stock", "Vesper", -.78f, 1.18f);
-        Display(bench, parts, "Gothic stock", "Vigil", .78f, 1.32f);
+        Display(weapons, bench, parts, "Stock", "Vesper", -.78f, 1.18f);
+        Display(weapons, bench, parts, "Gothic stock", "Vigil", .78f, 1.32f);
     }
 
-    void Display(Transform bench, MeshFilter[] parts, string stock, string label, float x, float length)
+    void Display(PlayerWeapons weapons, Transform bench, MeshFilter[] parts, string stock, string label, float x, float length)
     {
         // In both FBXs the stock's parent contains just the gun. CUSTOS is a sibling rig.
         foreach (var part in parts)
@@ -471,7 +472,11 @@ public sealed class HallGate : MonoBehaviour
             model.localScale = Vector3.one * scale;
             model.localPosition = new Vector3(x,.952f + height * scale,0)
                 - model.localRotation * (bounds.center * scale);
+            // The FBX pivot is not at the centre of the object. Aim at the actual tabletop position.
+            var stand = Anchor(bench,label+" pickup",new Vector3(x,1.06f,0));
+            model.SetParent(stand,true);
             model.gameObject.SetActive(true);
+            weapons.RegisterArmoryGun(label=="Vigil",stand);
             return;
         }
         Debug.LogWarning("HallGate: не найден приклад " + label, this);

@@ -155,21 +155,66 @@ public class PlayerWeapons : MonoBehaviour
         } else Debug.LogError("TOCSIN: world model meshes not found",this);
         // World pickup uses existing corridor lighting only.
     }
-    private bool CanTakePickup()
+    // All guns remain available in TestArena. Awakening grants each slot individually.
+    readonly bool[] _owned = new bool[3];
+    readonly Transform[] _stands = new Transform[3];
+
+    public void RegisterArmoryGun(bool rifle, Transform stand)
     {
-        if (!_pickup) return false;
-        Vector3 delta=_pickup.transform.position-transform.position;
-        if (delta.magnitude>2.3f || Vector3.Dot(transform.forward,delta.normalized)<.55f) return false;
-        if (Physics.Raycast(transform.position,delta.normalized,out RaycastHit hit,delta.magnitude-.12f,Physics.DefaultRaycastLayers,QueryTriggerInteraction.Ignore)) return false;
-        return true;
+        int slot=rifle ? 2 : 0;
+        if (_awakeningLoadout && !_owned[slot]) _stands[slot]=stand;
     }
-    private void TickPickup()
+
+    int PickupInSight()
     {
-        if (!CanTakePickup()) return;
+        if (!_awakeningLoadout || _punching || (!_awaitingPickup && _state!=State.Ready)
+            || Cursor.lockState!=CursorLockMode.Locked || PauseMenu.IsPaused || Time.timeScale<=0)
+            return -1;
+
+        int best=-1;
+        float score=-1f;
+        for(int i=0;i<3;i++)
+        {
+            if (_owned[i] || !_guns[i]) continue;
+            Transform point=i==RevolverSlot ? (_pickup ? _pickup.transform : null) : _stands[i];
+            if (!point) continue;
+            Vector3 delta=point.position-transform.position;
+            float distance=delta.magnitude;
+            if (distance>2.3f || distance<.01f) continue;
+            float aim=Vector3.Dot(transform.forward,delta/distance);
+            if (aim<(i==RevolverSlot ? .55f : .89f) || aim<=score) continue;
+            if (Physics.Raycast(transform.position,delta/distance,Mathf.Max(0,distance-.05f),
+                Physics.DefaultRaycastLayers,QueryTriggerInteraction.Ignore)) continue;
+            best=i;
+            score=aim;
+        }
+        return best;
+    }
+
+    bool TickPickup()
+    {
+        if (!_awakeningLoadout) return false;
         var action=InputSystem.actions.FindAction("Player/Interact");
-        if (!(action!=null && action.WasPressedThisFrame()) && !(Keyboard.current!=null && Keyboard.current.eKey.wasPressedThisFrame)) return;
-        Destroy(_pickup); _pickup=null; _awaitingPickup=false; _firstPickup=true;
-        _index=_wanted=RevolverSlot; _guns[_index].SetActive(true); Enter(State.Equip); Animate();
+        if (!(action!=null && action.WasPressedThisFrame()) &&
+            !(Keyboard.current!=null && Keyboard.current.eKey.wasPressedThisFrame)) return false;
+        int slot=PickupInSight();
+        if (slot<0) return false;
+        if (slot==RevolverSlot) { Destroy(_pickup); _pickup=null; }
+        else { Destroy(_stands[slot].gameObject); _stands[slot]=null; }
+        _owned[slot]=true;
+        _wanted=slot;
+        _queuedShot=false;
+        if (_awaitingPickup)
+        {
+            _awaitingPickup=false;
+            _firstPickup=slot==RevolverSlot;
+            _index=slot;
+            _guns[slot].SetActive(true);
+            Enter(State.Equip);
+        }
+        else Enter(State.Holster);
+        Animate();
+        return true;
     }
 
     private float _time, _walkTime, _marker, _lightTime;
@@ -532,7 +577,7 @@ public class PlayerWeapons : MonoBehaviour
         ApplyKick(dt);
         _lightTime-=dt; _marker-=dt;
         if (TickPunch(dt)) return;
-        if (_awaitingPickup) { TickPickup(); return; }
+        if (TickPickup() || _awaitingPickup) return;
         float old=_time; _time+=dt;
         float carry=0f;
         bool pressed=_fire.WasPressedThisFrame();
@@ -540,10 +585,10 @@ public class PlayerWeapons : MonoBehaviour
             _ammo[RevolverSlot]>0 && _time>=_interval[RevolverSlot]-.055f)
             _queuedShot=true;
         int direction=_next.WasPressedThisFrame()?1:_prev.WasPressedThisFrame()?-1:0;
-        if (direction!=0 && !_awakeningLoadout) {
+        if (direction!=0) {
             for(int j=0;j<3;j++) {
                 _wanted=(_wanted+direction+3)%3;
-                if (_guns[_wanted]) break;
+                if (_guns[_wanted] && (!_awakeningLoadout || _owned[_wanted])) break;
             }
         }
 
@@ -862,11 +907,17 @@ public class PlayerWeapons : MonoBehaviour
 
     private void OnGUI()
     {
-        if (_awaitingPickup) {
-            if (!_punching && CanTakePickup() && Cursor.lockState==CursorLockMode.Locked && !PauseMenu.IsPaused)
-                GUI.Label(new Rect(Screen.width*.5f-100,Screen.height*.62f,240,30),"[E]  TOCSIN");
-            return;
+        if (Event.current.type==EventType.Repaint)
+        {
+            int slot=PickupInSight();
+            if (slot>=0)
+            {
+                var hint=new GUIStyle(GUI.skin.box) { alignment=TextAnchor.MiddleCenter, fontSize=17 };
+                hint.normal.textColor=Ivory;
+                GUI.Box(new Rect(Screen.width*.5f-112,Screen.height*.62f,224,36),"[E]  Взять "+_labels[slot],hint);
+            }
         }
+        if (_awaitingPickup) return;
         if (!_showHud || _index<0 || Event.current.type!=EventType.Repaint) return;
         if (_title==null) {
             _title=new GUIStyle(GUI.skin.label) { alignment=TextAnchor.MiddleLeft,fontStyle=FontStyle.Bold };

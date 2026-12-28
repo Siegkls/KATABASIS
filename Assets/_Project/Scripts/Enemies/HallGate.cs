@@ -226,6 +226,7 @@ public sealed class HallGate : MonoBehaviour
         );
     }
 
+    AudioClip latchSound;
     Transform rightHand;
     AnimationClip gripClip;
     PlayerWeapons operatorWeapons;
@@ -237,6 +238,7 @@ public sealed class HallGate : MonoBehaviour
 
     void PrepareHand(PlayerWeapons weapons)
     {
+        latchSound = Resources.Load<AudioClip>("KatCombat/Switch");
         operatorWeapons = weapons;
         var prefab = Resources.Load<GameObject>("CustosLeverRight");
         if (!prefab) { Debug.LogWarning("Нет CustosLeverRight.fbx",this); return; }
@@ -363,6 +365,9 @@ public sealed class HallGate : MonoBehaviour
                 pulling = true;
             }
 
+            float latchAt = eyes ? .918f : .368f;
+            if (latchSound && leverTime < latchAt && leverTime + Time.deltaTime >= latchAt)
+                AudioSource.PlayClipAtPoint(latchSound,handle.position,.48f);
             leverTime += Time.deltaTime;
             float travel = Mathf.Clamp01((leverTime - (eyes ? .55f : 0f)) / .46f);
             // Both stops are in front of the plate. The grip swings out toward the player.

@@ -19,7 +19,7 @@ public class PlayerSlide : MonoBehaviour
     [SerializeField] private float _minStartSpeed = 4f;
     [SerializeField] private float _minSlideSpeed = 3f;
     [SerializeField] private float _slideFriction = 14f;
-    [SerializeField, Range(.1f,1f)] private float _slideFrictionScale = .5f;
+    [SerializeField, Range(.1f,1f)] private float _slideFrictionScale = .75f;
     [SerializeField] private float _slideCooldown = 0.7f;
 
     [Header("Скольжение по склонам")]
@@ -32,7 +32,8 @@ public class PlayerSlide : MonoBehaviour
     private InputAction _slideAction;
     private float _standingHeight, _standingCameraHeight;
     private Vector3 _standingCenter;
-    private float _cooldownTimer, _request;
+    [SerializeField, Range(0f,.15f)] private float _crestGrace = .085f;
+    private float _cooldownTimer, _request, _offGround;
     private Vector3 _normal = Vector3.up;
     private readonly Collider[] _overlaps = new Collider[16];
     private readonly RaycastHit[] _hits = new RaycastHit[16];
@@ -92,20 +93,22 @@ public class PlayerSlide : MonoBehaviour
 
         bool moving = wish.sqrMagnitude > 0.04f;
         bool fast = velocity.sqrMagnitude >= _minStartSpeed * _minStartSpeed;
-        if (_slideAction.WasPressedThisFrame() && !IsSliding && grounded)
+        _offGround = grounded ? 0f : _offGround + dt;
+        // Queue the press on a crest or just before landing. Only start on solid ground.
+        if (_slideAction.WasPressedThisFrame() && !IsSliding)
             _request = moving || fast ? _slideBuffer : 0.08f;
         if (!moving && !fast && !_slideAction.IsPressed()) _request = 0f;
 
-        if (IsSliding && !grounded) StopSlide();
+        if (IsSliding && !grounded && _offGround > _crestGrace) StopSlide();
 
         // Подкат требует предварительного разгона и ввода направления.
         if (!IsSliding && _request > 0f && grounded && _cooldownTimer <= 0f && fast && moving)
         {
-            Vector3 direction = moving ? wish.normalized : velocity.normalized;
-            float speed = Mathf.Min(_slideSpeed, Mathf.Max(_minStartSpeed, Vector3.Dot(velocity, direction)) + 2f);
+            Vector3 direction = wish.normalized;
+            float speed = Mathf.Max(_slideSpeed, Vector3.Dot(velocity, direction));
             SlideVelocity = direction * Mathf.Min(speed, _maxSlideSpeed);
             _request = 0f;
-            _cooldownTimer = Mathf.Max(_slideCooldown, 1.05f);
+            _cooldownTimer = _slideCooldown;
             IsSliding = true;
         }
 
@@ -119,7 +122,9 @@ public class PlayerSlide : MonoBehaviour
             if (SlideVelocity.magnitude < _minSlideSpeed) StopSlide();
         }
 
-        if (IsSliding || _slideAction.IsPressed()) SetCrouch(true);
+        // Crouching too early caps speed below the threshold when W and Slide are pressed together.
+        bool windingUp = _request > 0f && moving && !fast && _cooldownTimer <= 0f;
+        if (IsSliding || (_slideAction.IsPressed() && !windingUp)) SetCrouch(true);
         else if (IsCrouching && CanStandUp()) SetCrouch(false);
     }
 

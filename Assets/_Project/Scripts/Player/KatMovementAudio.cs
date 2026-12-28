@@ -24,7 +24,7 @@ public sealed class KatMovementAudio : MonoBehaviour
     void Awake()
     {
         events=Make(false,100); scrape=Make(true,150); ambience=Make(true,200);
-        wall=Make(true,110);
+        wall=Make(false,110);
         metal=Make(true,145);
         metal.clip=Resources.Load<AudioClip>("KatAudio/SlideLoop");
         metal.gameObject.AddComponent<AudioHighPassFilter>().cutoffFrequency=1900f;
@@ -32,7 +32,8 @@ public sealed class KatMovementAudio : MonoBehaviour
         metal.bypassReverbZones=true;
         wall.spatialBlend=.25f;
         wall.dopplerLevel=0f;
-        wall.clip=Resources.Load<AudioClip>("KatAudio/SlideLoop");
+        wall.clip=Resources.Load<AudioClip>("KatCombat/WallKick");
+        if (!wall.clip) wall.clip=Resources.Load<AudioClip>("KatAudio/SlideLoop");
         wall.gameObject.AddComponent<AudioLowPassFilter>().cutoffFrequency=2200f;
         events.gameObject.AddComponent<AudioLowPassFilter>().cutoffFrequency=1600f;
         dash=Resources.Load<AudioClip>("KatAudio/Dash");
@@ -54,10 +55,10 @@ public sealed class KatMovementAudio : MonoBehaviour
     public void WallJump() {
         if(!wall.clip) return;
         wall.pitch=Random.Range(1.12f,1.24f);
-        wall.volume=.15f;
+        wall.volume=.27f;
         wall.time=0f;
         wall.Play();
-        wallTime=.09f;
+        wallTime=.16f;
     }
     public void Slide(bool active,float speed)
     {

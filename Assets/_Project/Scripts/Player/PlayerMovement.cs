@@ -53,6 +53,11 @@ public class PlayerMovement : MonoBehaviour
         _jumpAction = InputSystem.actions.FindAction("Player/Jump", true);
     }
 
+    void OnDisable()
+    {
+        if (_movementAudio) _movementAudio.Slide(false,0f);
+    }
+
     private PlayerWeapons _recoilSource;
 
     private void Update()
@@ -107,6 +112,8 @@ public class PlayerMovement : MonoBehaviour
         _verticalVelocity += _gravity * dt;
         Vector3 step = dashing ? dash : _horizontalVelocity * dt;
         step.y = _verticalVelocity * dt;
+        if (!grounded && sliding && _verticalVelocity <= 0f)
+            step.y = Mathf.Min(step.y, -_horizontalVelocity.magnitude * .5f * dt);
         if (grounded && nearFloor)
         {
             if (_slide.IsSliding)

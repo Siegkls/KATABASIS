@@ -110,6 +110,12 @@ public class PlayerWeapons : MonoBehaviour
     private InputAction _fire, _alt, _reload, _prev, _next;
     private CharacterController _player;
     private AudioSource _audio;
+    [Header("Звук боя")]
+    [SerializeField] private bool _useCombatSounds = true;
+    private AudioClip _singleBlast, _doubleBlast, _metalImpact;
+    private readonly AudioClip[] _heavyShots = new AudioClip[2];
+    private readonly AudioClip[] _burstShots = new AudioClip[4];
+    private int _lastBurst = -1, _heavyIndex;
     private AudioSource _tocsinReport;
     [SerializeField, Range(0f,1f)] private float _tocsinReportVolume=.64f;
     private int _index, _wanted;
@@ -311,6 +317,11 @@ public class PlayerWeapons : MonoBehaviour
         _tocsinReport.outputAudioMixerGroup=_audio.outputAudioMixerGroup;
         _tocsinReport.volume=_audio.volume;
         _tocsinReport.priority=70;
+        _singleBlast=Resources.Load<AudioClip>("KatCombat/Vesper");
+        _doubleBlast=Resources.Load<AudioClip>("KatCombat/VesperPair");
+        _metalImpact=Resources.Load<AudioClip>("KatCombat/Gauntlet");
+        for (int i=0;i<_heavyShots.Length;i++) _heavyShots[i]=Resources.Load<AudioClip>("KatCombat/Tocsin"+i);
+        for (int i=0;i<_burstShots.Length;i++) _burstShots[i]=Resources.Load<AudioClip>("KatCombat/Vigil"+i);
         if (!_vesperDraw) _vesperDraw=Resources.Load<AudioClip>("WeaponAudio/VesperDraw");
         if (!_tocsinDraw) _tocsinDraw=Resources.Load<AudioClip>("WeaponAudio/TocsinDraw");
         if (!_vigilDraw) _vigilDraw=Resources.Load<AudioClip>("WeaponAudio/VigilDraw");
@@ -684,6 +695,17 @@ public class PlayerWeapons : MonoBehaviour
         Animate();
     }
 
+    private AudioClip CombatClip(bool dual)
+    {
+        if (!_useCombatSounds) return null;
+        if (_index==0) return dual ? _doubleBlast : _singleBlast;
+        if (_index==RevolverSlot) return _heavyShots[_heavyIndex++ & 1];
+        int i=_audioRandom.Next(_lastBurst<0 ? _burstShots.Length : _burstShots.Length-1);
+        if (_lastBurst>=0 && i>=_lastBurst) i++;
+        _lastBurst=i;
+        return _burstShots[i];
+    }
+
     private AudioClip ShotClip()
     {
         if (_index!=2 || !_useImpactAudio || _reportCount==0)
@@ -826,7 +848,7 @@ public class PlayerWeapons : MonoBehaviour
             if (target == null || (_player && hit.collider.transform.IsChildOf(_player.transform))) continue;
             target.ReceiveShot(_punchDamage,hit.point,direction);
             _marker = .15f;
-            Sound(_impact ? _impact : _hit,.86f);
+            Sound(_useCombatSounds && _metalImpact ? _metalImpact : (_impact ? _impact : _hit),.86f);
             return;
         }
     }
@@ -840,10 +862,12 @@ public class PlayerWeapons : MonoBehaviour
         Enter(State.Fire);_double=dual;
         _ammo[_index]-=dual?2:1;
         _lightTime=.05f;
-        if (_index==RevolverSlot && _tocsinReport && _revolver) {
+        AudioClip report=CombatClip(dual);
+        if (!report) report=ShotClip();
+        if (_index==RevolverSlot && _tocsinReport && report) {
             _tocsinReport.pitch=UnityEngine.Random.Range(.96f,1.055f);
-            _tocsinReport.PlayOneShot(_revolver,_tocsinReportVolume*UnityEngine.Random.Range(.94f,1.04f));
-        } else Sound(ShotClip(),dual ? .92f:.64f);
+            _tocsinReport.PlayOneShot(report,_tocsinReportVolume*UnityEngine.Random.Range(.94f,1.04f));
+        } else Sound(report,dual ? .92f:.64f);
         Penitent.EmitNoise(transform.position, Penitent.NoiseType.Gunshot);
         int count=_index==0?(dual?24:12):1;
         bool contact=false;

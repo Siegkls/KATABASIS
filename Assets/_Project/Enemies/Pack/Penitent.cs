@@ -41,7 +41,7 @@ public sealed class Penitent : MonoBehaviour, IShotReceiver
     [SerializeField, Range(0,1)] float contactVolume=.95f;
     [SerializeField, Range(0,1)] float growlVolume=.48f;
     bool swung, hunting, tracking, warned, searching;
-    float forgetAt, nextVoice, nextPlan, flankUntil, nextFlank, searchStart;
+    float retryLane, forgetAt, nextVoice, nextPlan, flankUntil, nextFlank, searchStart;
     Vector3 remembered, flank, scanForward;
     int side, contactIndex, corner, pathCount;
     readonly Vector3[] corners=new Vector3[64];
@@ -68,8 +68,9 @@ public sealed class Penitent : MonoBehaviour, IShotReceiver
     {
         Noise?.Invoke(position,type);
     }
-    void OnEnable() { Noise+=HearNoise; }
-    void OnDisable() { Noise-=HearNoise; }
+    static readonly System.Collections.Generic.HashSet<Penitent> squad = new();
+    void OnEnable() { Noise+=HearNoise; squad.Add(this); }
+    void OnDisable() { Noise-=HearNoise; squad.Remove(this); }
     void HearNoise(Vector3 position, NoiseType type)
     {
         if(mode==Mode.Dead || !body || !player || !player.enabled ||
@@ -188,7 +189,7 @@ public sealed class Penitent : MonoBehaviour, IShotReceiver
     void Play(AudioClip clip,float volume=1f) { if(clip && voice) voice.PlayOneShot(clip,volume); }
     void Set(Mode value) {mode=value;clock=0;}
     void Sample(float frame) {take.SampleAnimation(model.gameObject,Mathf.Clamp((frame-1)/30f,0,take.length));}
-    bool Clear(Vector3 to)
+    bool Clear(Vector3 to, bool vision=false)
     {
         Vector3 eye=body.bounds.center+Vector3.up*body.bounds.extents.y*.65f;
         Vector3 v=to-eye;
@@ -200,16 +201,16 @@ public sealed class Penitent : MonoBehaviour, IShotReceiver
         if(count==visionHits.Length) {
             foreach(var hit in Physics.RaycastAll(eye,v/distance,distance,blockers,
                 QueryTriggerInteraction.Ignore))
-                if(IsObstacle(hit.transform)) return false;
+                if(IsObstacle(hit.transform,vision)) return false;
             return true;
         }
         for(int i=0;i<count;i++)
-            if(IsObstacle(visionHits[i].transform)) return false;
+            if(IsObstacle(visionHits[i].transform,vision)) return false;
         return true;
     }
-    bool IsObstacle(Transform target)
+    bool IsObstacle(Transform target,bool vision)
     {
-        return target && !target.IsChildOf(transform) &&
+        return target && (!vision || !target.GetComponentInParent<Penitent>()) && !target.IsChildOf(transform) &&
             (!player || !target.IsChildOf(player.transform));
     }
     static Vector3 Flat(Vector3 v) { v.y=0; return v; }
@@ -236,14 +237,39 @@ public sealed class Penitent : MonoBehaviour, IShotReceiver
         return pathCount>0;
     }
 
-    void TryFlank(Vector3 dir,float dist)
+    bool AllyInLane(Vector3 dir,float distance)
+    {
+        foreach(var ally in squad) {
+            if(!ally || ally==this || ally.mode==Mode.Dead || ally.player!=player) continue;
+            var gap=ally.transform.position-transform.position;
+            if(Mathf.Abs(gap.y)>1.1f) continue;
+            float ahead=Vector3.Dot(gap,dir);
+            if(ahead>.1f && ahead<Mathf.Min(distance,3f) &&
+               (Flat(gap)-dir*ahead).sqrMagnitude<.65f) return true;
+        }
+        return false;
+    }
+
+    bool CanSwing(Vector3 dir,float distance)
+    {
+        if(AllyInLane(dir,distance)) return false;
+        int attacks=0;
+        foreach(var ally in squad) {
+            if(!ally || ally==this || ally.player!=player || ally.mode!=Mode.Attack ||
+               ally.swung || (ally.transform.position-transform.position).sqrMagnitude>25f) continue;
+            if(ally.clock<.24f || ++attacks>=2) return false;
+        }
+        return true;
+    }
+
+    void TryFlank(Vector3 dir,float dist,bool blocked)
     {
         nextFlank=Time.time+Random.Range(2.5f,4f);
-        if(Random.value>=flankChance || flankWidth<=0) return;
+        if((!blocked && Random.value>=flankChance) || flankWidth<=0) return;
         Vector3 lateral=Vector3.Cross(Vector3.up,dir);
         side=-side;
         for(int i=0;i<2;i++) {
-            Vector3 candidate=remembered-dir*2f+lateral*(flankWidth*side);
+            Vector3 candidate=remembered-dir*(blocked ? .55f : 2f)+lateral*((blocked?Mathf.Min(flankWidth,1.65f):flankWidth)*side);
             if(NavMesh.SamplePosition(candidate,out NavMeshHit hit,.95f,NavMesh.AllAreas)
                && Plan(hit.position,true)) {
                 float length=0;
@@ -263,11 +289,17 @@ public sealed class Penitent : MonoBehaviour, IShotReceiver
     Vector3 Pursue(float dt,bool seen,Vector3 dir,float dist)
     {
         float now=Time.time;
-        if(flankUntil>0 && (!seen || dist<=startRange+.45f || now>=flankUntil ||
+        bool sameFloor=seen && Mathf.Abs(player.bounds.center.y-body.bounds.center.y)<1.18f;
+        bool blocked=sameFloor && dist<8f && AllyInLane(dir,dist);
+        if(flankUntil>0 && (!seen || (!blocked && dist<=startRange+.45f) || now>=flankUntil ||
             Flat(flank-transform.position).magnitude<.45f)) {
             flankUntil=nextPlan=0;
         }
-        if(seen && now>=nextFlank && dist>4 && dist<9) TryFlank(dir,dist);
+        if(sameFloor && now>=flankUntil && dist<9f &&
+           ((blocked && now>=retryLane) || (dist>4 && now>=nextFlank))) {
+            retryLane=now+.65f;
+            TryFlank(dir,dist,blocked);
+        }
         bool flanking=now<flankUntil;
         Vector3 goal=flanking ? flank : remembered;
         if(now>=nextPlan) {
@@ -277,7 +309,7 @@ public sealed class Penitent : MonoBehaviour, IShotReceiver
         while(corner<pathCount && Flat(corners[corner]-transform.position).magnitude<.18f) corner++;
         Vector3 step=Vector3.zero;
         if(corner<pathCount) step=Flat(corners[corner]-transform.position);
-        else if(seen && !flanking && (pathCount==0 || dist<startRange+.6f))
+        else if(sameFloor && !flanking && (pathCount==0 || dist<startRange+.6f))
             step=dir*Mathf.Max(0,dist-1.42f);
         if(!seen && (Flat(goal-transform.position).magnitude<.48f ||
             (corner>=pathCount && pathCount>0) || pathCount==0)) {
@@ -290,9 +322,9 @@ public sealed class Penitent : MonoBehaviour, IShotReceiver
             return Vector3.zero;
         }
         searching=false;
-        if(seen && !flanking && dist<startRange+.6f) {
+        if(sameFloor && !flanking && dist<startRange+.6f) {
             Turn(dir,dt);
-            if(dist<1.43f) step=Vector3.zero;
+            if(dist<1.43f || (blocked && dist<2.1f)) step=Vector3.zero;
         } else Turn(step,dt);
         mode=step.sqrMagnitude>.001f ? Mode.Chase : Mode.Idle;
         float chaseSpeed = seen && !flanking && dist>5f ? speed*1.18f : speed;
@@ -326,7 +358,7 @@ public sealed class Penitent : MonoBehaviour, IShotReceiver
         bool alive=player.enabled && player.gameObject.activeInHierarchy && (!victim || victim.Alive);
         bool seen=alive && Vector3.Distance(center,body.bounds.center)<sight*(hunting?1.3f:1f) &&
             (dist<4f || Vector3.Dot(transform.forward,dir)>=Mathf.Cos(fieldOfView*.5f*Mathf.Deg2Rad)) &&
-            (Clear(center) || Clear(center+Vector3.up*player.bounds.extents.y*.8f));
+            (Clear(center,true) || Clear(center+Vector3.up*player.bounds.extents.y*.8f,true));
         bool overhead=seen && AboveHead(dist,0f);
         if(seen) {
             if(!tracking) nextPlan=0;
@@ -352,7 +384,7 @@ public sealed class Penitent : MonoBehaviour, IShotReceiver
         if(mode==Mode.Idle || mode==Mode.Chase) {
             if(!hunting) mode=Mode.Idle;
             else if(seen && dist<=startRange && now>=nextAttack &&
-                    (overhead || (Mathf.Abs(center.y-body.bounds.center.y)<1.25f &&
+                    (overhead || (Mathf.Abs(center.y-body.bounds.center.y)<1.18f && CanSwing(dir,dist) &&
                                   Vector3.Dot(transform.forward,dir)>.93f))) {
                 Set(Mode.Attack);swung=false;highStrike=false;locked=transform.forward;Play(warn,.78f);
                 nextAttack=now+1.03f;

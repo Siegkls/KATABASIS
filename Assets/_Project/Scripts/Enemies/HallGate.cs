@@ -349,11 +349,77 @@ public sealed class HallGate : MonoBehaviour
         if (indicator) indicator.sharedMaterial=amber;
     }
 
+    [Header("Переход у витража")]
+    [SerializeField] string nextScene = "MainMenu";
+    int zone;
+    float titleAt;
+    bool atExit, departing;
+    string title;
+    bool EndsDemo => string.IsNullOrWhiteSpace(nextScene) || nextScene=="MainMenu";
+
+    void UpdateRoute()
+    {
+        atExit=false;
+        if(!installation || departing || PenitentHealth.PlayerDead || pulling) return;
+        var cam=Camera.main;
+        if(!cam) return;
+        Vector3 p=installation.InverseTransformPoint(cam.transform.position);
+        int current=p.z>=6.6f ? 3 : p.z>=.75f ? 2 : p.z>=-25.5f ? 1 : 0;
+        if(current>zone) {
+            zone=current;
+            title=zone==1 ? "I    ЗАЛ ПОКАЯНИЯ" : zone==2 ? "II    ОРУЖЕЙНАЯ" : "III    ЛИТЕЙНАЯ";
+            titleAt=Time.time;
+        }
+        atExit=p.z>35.55f && p.z<38.1f && Mathf.Abs(p.x)<2.06f &&
+            p.y<4.2f && Vector3.Dot(cam.transform.forward,installation.forward)>.48f;
+        if(!atExit) return;
+        var key=UnityEngine.InputSystem.Keyboard.current;
+        if(key==null || !key.eKey.wasPressedThisFrame) return;
+        string destination=EndsDemo ? "MainMenu" : nextScene.Trim();
+        if(!Application.CanStreamedLevelBeLoaded(destination)) {
+            Debug.LogWarning("Добавь сцену в Build Profiles: "+destination,this);
+            return;
+        }
+        departing=true;
+        Time.timeScale=1f;
+        if(EndsDemo) {
+            Cursor.lockState=CursorLockMode.None;
+            Cursor.visible=true;
+        }
+        UnityEngine.SceneManagement.SceneManager.LoadScene(destination);
+    }
+
+    void DrawRoute()
+    {
+        if(!installation || departing || PauseMenu.IsPaused || PenitentHealth.PlayerDead) return;
+        if(atExit) {
+            GUI.Box(new Rect(Screen.width*.5f-121,Screen.height*.5f+38,242,32),
+                EndsDemo ? "[E]  Завершить демо" : "[E]  Следующий уровень");
+            return;
+        }
+        float age=Time.time-titleAt;
+        if(zone==0 || age>2.3f) return;
+        float alpha=Mathf.Clamp01(Mathf.Min(age*5,(2.3f-age)*2));
+        var old=GUI.color;
+        var font=new GUIStyle(GUI.skin.label) { alignment=TextAnchor.MiddleCenter,
+            fontStyle=FontStyle.Bold,fontSize=Mathf.Clamp(Screen.height/38,16,34) };
+        font.normal.textColor=Color.white;
+        var rect=new Rect(0,Screen.height*.14f,Screen.width,52);
+        GUI.color=new Color(0,0,0,alpha);
+        GUI.Label(rect,title,font);
+        rect.y-=2;
+        GUI.color=new Color(1f,.79f,.46f,alpha);
+        GUI.Label(rect,title,font);
+        GUI.color=old;
+    }
+
     void Update()
     {
         if (pulling && PenitentHealth.PlayerDead) { ReleaseControl(); pulling=false; return; }
         if (Time.deltaTime <= 0f || PauseMenu.IsPaused) return;
 
+        UpdateRoute();
+        if (departing) return;
         if (manual && handle && !opening && !cleared)
         {
             if (!pulling)
@@ -628,6 +694,7 @@ public sealed class HallGate : MonoBehaviour
 
     void OnGUI()
     {
+        DrawRoute();
         if (!manual || opening || pulling || cleared || PauseMenu.IsPaused || !CanUseLever()) return;
         var style = new GUIStyle(GUI.skin.box) { alignment = TextAnchor.MiddleCenter, fontSize = 17 };
         GUI.Box(new Rect(Screen.width*.5f-112,Screen.height*.5f+35,224,36), "[E]  Потянуть рычаг", style);

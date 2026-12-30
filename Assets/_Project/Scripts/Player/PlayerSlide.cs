@@ -70,7 +70,7 @@ public class PlayerSlide : MonoBehaviour
         for (int i = 0; i < count; i++)
         {
             RaycastHit h = _hits[i];
-            if (h.collider.transform.IsChildOf(transform) || h.normal.y < limit ||
+            if (h.collider.transform.IsChildOf(transform) || h.collider.GetComponentInParent<Penitent>() || h.normal.y < limit ||
                 h.normal.y < 0.1f || h.distance >= closest) continue;
             closest = h.distance;
             _normal = h.normal;

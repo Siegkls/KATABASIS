@@ -20,7 +20,8 @@ public class PauseMenu : MonoBehaviour
     Page page;
     bool main, loading, ownsPause, priorAudioPause;
     float previousTimeScale = 1f;
-    float volume, sensitivity, fov;
+    float volume, music, sensitivity, fov;
+    AwakeningIntro soundtrack;
     Camera eyes;
     Texture2D logo, art;
     GUIStyle text;
@@ -28,7 +29,7 @@ public class PauseMenu : MonoBehaviour
     string warning = "", pending = "";
     static readonly string[] titleRows = {"НАЧАТЬ ИГРУ", "НАСТРОЙКИ", "ВЫЙТИ ИЗ ИГРЫ"};
     static readonly string[] pauseRows = {"ПРОДОЛЖИТЬ", "НАСТРОЙКИ", "НАЧАТЬ ЗАНОВО", "В ГЛАВНОЕ МЕНЮ", "ВЫЙТИ ИЗ ИГРЫ"};
-    static readonly string[] prefs = {"ГРОМКОСТЬ", "ЧУВСТВИТЕЛЬНОСТЬ", "УГОЛ ОБЗОРА", "СБРОСИТЬ НАСТРОЙКИ", "НАЗАД"};
+    static readonly string[] prefs = {"ОБЩАЯ ГРОМКОСТЬ", "МУЗЫКА", "ЧУВСТВИТЕЛЬНОСТЬ", "УГОЛ ОБЗОРА", "СБРОСИТЬ НАСТРОЙКИ", "НАЗАД"};
     static readonly string[] confirm = {"ОТМЕНА", "ПОДТВЕРДИТЬ"};
     string[] Rows => page == Page.Settings ? prefs : page == Page.Confirm ? confirm : main ? titleRows : pauseRows;
     static readonly Color cream = new Color(1f,.91f,.75f);
@@ -37,8 +38,8 @@ public class PauseMenu : MonoBehaviour
     float Scale => Mathf.Min(Screen.width/1280f, Screen.height/800f);
     float Left => Screen.width * .078f;
     float Top => (Screen.height - 800*Scale)*.5f;
-    float StartY => page==Page.Confirm ? 436 : page==Page.Settings ? 292 : main ? 365 : 305;
-    Rect Row(int i) => new Rect(0,StartY+i*(page==Page.Settings ? 82 : 68),510,page==Page.Settings && i<3 ? 74 : 58);
+    float StartY => page==Page.Confirm ? 436 : page==Page.Settings ? 272 : main ? 365 : 305;
+    Rect Row(int i) => new Rect(0,StartY+i*(page==Page.Settings ? 72 : 68),510,page==Page.Settings && i<4 ? 68 : 58);
 
     void Awake()
     {
@@ -52,6 +53,8 @@ public class PauseMenu : MonoBehaviour
     {
         if(!main && !playerLook) playerLook = FindFirstObjectByType<PlayerLook>();
         if(!main) eyes = Camera.main;
+        if(!main) soundtrack = FindFirstObjectByType<AwakeningIntro>(FindObjectsInactive.Include);
+        music = Mathf.Clamp01(PlayerPrefs.GetFloat("KatMusicVolume",.5f));
         volume = Mathf.Clamp01(PlayerPrefs.GetFloat("MasterVolume",defaultVolume));
         sensitivity = Mathf.Clamp(PlayerPrefs.GetFloat("MouseSensitivity",playerLook ? playerLook.Sensitivity : defaultSensitivity),.005f,.2f);
         fov = Mathf.Clamp(PlayerPrefs.GetFloat("KatVerticalFOV",eyes ? eyes.fieldOfView : defaultFov),55,105);
@@ -96,6 +99,7 @@ public class PauseMenu : MonoBehaviour
     void ApplySettings()
     {
         AudioListener.volume = volume;
+        if(soundtrack) soundtrack.SetMusicVolume(music);
         if(playerLook) playerLook.SetSensitivity(sensitivity);
         if(eyes) eyes.fieldOfView = fov;
     }
@@ -103,6 +107,7 @@ public class PauseMenu : MonoBehaviour
     void SaveSettings()
     {
         PlayerPrefs.SetFloat("MasterVolume",volume);
+        PlayerPrefs.SetFloat("KatMusicVolume",music);
         PlayerPrefs.SetFloat("MouseSensitivity",sensitivity);
         PlayerPrefs.SetFloat("KatVerticalFOV",fov);
         PlayerPrefs.Save();
@@ -138,8 +143,8 @@ public class PauseMenu : MonoBehaviour
     {
         if(page == Page.Settings)
         {
-            if(i==3) { volume=defaultVolume; sensitivity=defaultSensitivity; fov=defaultFov; ApplySettings(); SaveSettings(); }
-            if(i==4) Open(Page.Home);
+            if(i==4) { volume=defaultVolume; music=.5f; sensitivity=defaultSensitivity; fov=defaultFov; ApplySettings(); SaveSettings(); }
+            if(i==5) Open(Page.Home);
             return;
         }
         if(page == Page.Confirm)
@@ -164,13 +169,14 @@ public class PauseMenu : MonoBehaviour
         Open(Page.Confirm);
     }
 
-    float Value(int i) => i==0 ? volume : i==1 ? Mathf.InverseLerp(.005f,.2f,sensitivity) : Mathf.InverseLerp(55,105,fov);
+    float Value(int i) => i==0 ? volume : i==1 ? music : i==2 ? Mathf.InverseLerp(.005f,.2f,sensitivity) : Mathf.InverseLerp(55,105,fov);
     void Adjust(int i,float v)
     {
         v=Mathf.Clamp01(v);
         if(i==0) volume=v;
-        if(i==1) sensitivity=Mathf.Lerp(.005f,.2f,v);
-        if(i==2) fov=Mathf.Round(Mathf.Lerp(55,105,v));
+        if(i==1) music=v;
+        if(i==2) sensitivity=Mathf.Lerp(.005f,.2f,v);
+        if(i==3) fov=Mathf.Round(Mathf.Lerp(55,105,v));
         ApplySettings();
     }
 
@@ -203,7 +209,7 @@ public class PauseMenu : MonoBehaviour
                     if(!Row(i).Contains(p)) continue;
                     selected=i;
                     if(!click) break;
-                    if(page==Page.Settings && i<3) { dragging=i; Adjust(i,(p.x-20)/470); }
+                    if(page==Page.Settings && i<4) { dragging=i; Adjust(i,(p.x-20)/470); }
                     else Activate(i);
                     return;
                 }
@@ -212,10 +218,10 @@ public class PauseMenu : MonoBehaviour
         if(k==null) return;
         if(k.upArrowKey.wasPressedThisFrame || k.wKey.wasPressedThisFrame) selected=(selected+n-1)%n;
         if(k.downArrowKey.wasPressedThisFrame || k.sKey.wasPressedThisFrame) selected=(selected+1)%n;
-        if(page==Page.Settings && selected<3)
+        if(page==Page.Settings && selected<4)
         {
             int dir=(k.rightArrowKey.wasPressedThisFrame?1:0)-(k.leftArrowKey.wasPressedThisFrame?1:0);
-            if(dir!=0) Adjust(selected,Value(selected)+dir*(selected==0?.05f:selected==1?.0051282f:.02f));
+            if(dir!=0) Adjust(selected,Value(selected)+dir*(selected<2 ? .05f : selected==2 ? .0051282f : .02f));
         }
         if(k.enterKey.wasPressedThisFrame || k.numpadEnterKey.wasPressedThisFrame) Activate(selected);
     }
@@ -265,9 +271,9 @@ public class PauseMenu : MonoBehaviour
         {
             Rect r=Row(i);
             bool active=i==selected;
-            if(page==Page.Settings && i<3)
+            if(page==Page.Settings && i<4)
             {
-                string number=i==0?Mathf.RoundToInt(volume*100)+"%":i==1?sensitivity.ToString("F3"):Mathf.RoundToInt(fov)+"°";
+                string number=i<2?Mathf.RoundToInt(Value(i)*100)+"%":i==2?sensitivity.ToString("F3"):Mathf.RoundToInt(fov)+"°";
                 Label(new Rect(20,r.y,470,34),rows[i],19,active?cream:muted);
                 Label(new Rect(20,r.y,470,34),number,20,brass,true);
                 float width=470*Value(i);

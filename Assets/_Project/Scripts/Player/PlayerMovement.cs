@@ -58,6 +58,43 @@ public class PlayerMovement : MonoBehaviour
         if (_movementAudio) _movementAudio.Slide(false,0f);
     }
 
+    [Header("Соскальзывание с противника")]
+    [SerializeField, Min(1f)] private float _slipSpeed = 4.5f;
+    private Collider _head;
+    private Vector3 _slipDirection;
+    private float _slipLeft;
+
+    private void OnControllerColliderHit(ControllerColliderHit hit)
+    {
+        if (hit.normal.y < .28f || _verticalVelocity > 0f) return;
+        var enemy = hit.collider.GetComponentInParent<Penitent>();
+        if (!enemy || !enemy.isActiveAndEnabled) return;
+        Bounds other = hit.collider.bounds;
+        if (_controller.bounds.min.y < other.max.y - .48f) return;
+
+        if (_head != hit.collider || _slipLeft <= 0f)
+        {
+            Vector3 away = Vector3.ProjectOnPlane(_controller.bounds.center-other.center,Vector3.up);
+            if (away.sqrMagnitude < .003f) away = Vector3.ProjectOnPlane(_horizontalVelocity, Vector3.up);
+            _slipDirection = away.sqrMagnitude > .003f ? away.normalized : transform.right;
+        }
+        _head = hit.collider;
+        _slipLeft = .19f;
+    }
+
+    private bool OnEnemy(float dt)
+    {
+        if (!_head || !_head.enabled || _slipLeft<=0f) return false;
+        _slipLeft-=dt;
+        Bounds other=_head.bounds;
+        if (_controller.bounds.min.y < other.max.y-.53f || _verticalVelocity>0f)
+        {
+            _slipLeft=0;
+            return false;
+        }
+        return true;
+    }
+
     private PlayerWeapons _recoilSource;
 
     private void Update()
@@ -69,7 +106,13 @@ public class PlayerMovement : MonoBehaviour
         Vector2 input = Vector2.ClampMagnitude(_moveAction.ReadValue<Vector2>(), 1f);
         Vector3 wish = transform.right * input.x + transform.forward * input.y;
         bool nearFloor = _slide.ProbeGround();
-        bool grounded = _verticalVelocity <= 0f && (IsGrounded || nearFloor);
+        bool slipping = OnEnemy(dt);
+        bool grounded = !slipping && _verticalVelocity <= 0f && (IsGrounded || nearFloor);
+        if (slipping)
+        {
+            _slide.StopSlide();
+            _coyoteTimer = 0f;
+        }
         if (grounded) { _lastNormal = Vector3.zero; _steerLock = 0f; }
         Vector3 dash = _dash.GetDashDisplacement(dt);
         bool dashing = dash.sqrMagnitude > 0f;
@@ -111,6 +154,12 @@ public class PlayerMovement : MonoBehaviour
 
         _verticalVelocity += _gravity * dt;
         Vector3 step = dashing ? dash : _horizontalVelocity * dt;
+        if (slipping && !dashing)
+        {
+            // Keep tangential steering, but holding a direction cannot pin the player on the crown.
+            float outward=Vector3.Dot(_horizontalVelocity,_slipDirection);
+            step+=_slipDirection*(Mathf.Max(0f,_slipSpeed-outward)*dt);
+        }
         step.y = _verticalVelocity * dt;
         if (!grounded && sliding && _verticalVelocity <= 0f)
             step.y = Mathf.Min(step.y, -_horizontalVelocity.magnitude * .5f * dt);
@@ -124,6 +173,9 @@ public class PlayerMovement : MonoBehaviour
         if (!_recoilSource) _recoilSource = GetComponentInChildren<PlayerWeapons>(true);
         if (_recoilSource) step += _recoilSource.ConsumeRecoil(dt);
         CollisionFlags flags = _controller.Move(step);
+        if (slipping && !dashing && (flags & CollisionFlags.Sides)!=0 &&
+            Vector3.Dot(_controller.velocity,_slipDirection)<.5f)
+            _slipDirection=Vector3.Cross(Vector3.up,_slipDirection);
         _movementAudio.Slide(_slide.IsSliding && !dashing, _slide.SlideVelocity.magnitude);
         if ((flags & CollisionFlags.Above) != 0 && _verticalVelocity > 0f)
             _verticalVelocity = 0f;
@@ -139,7 +191,8 @@ public class PlayerMovement : MonoBehaviour
             Vector3 dir = Quaternion.Euler(0f, 30f * i, 0f) * transform.forward;
             if (!Physics.Raycast(origin, dir, out RaycastHit hit, distance,
                 _wallMask, QueryTriggerInteraction.Ignore)) continue;
-            if (hit.collider.transform.IsChildOf(transform) || Mathf.Abs(hit.normal.y) > 0.18f)
+            if (hit.collider.transform.IsChildOf(transform) || Mathf.Abs(hit.normal.y) > 0.18f ||
+                hit.collider.GetComponentInParent<Penitent>())
                 continue;
             Vector3 n = Vector3.ProjectOnPlane(hit.normal, Vector3.up).normalized;
             // Параллельные участки одной стороны считаем одной стеной.

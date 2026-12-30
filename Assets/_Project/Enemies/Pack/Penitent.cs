@@ -299,6 +299,15 @@ public sealed class Penitent : MonoBehaviour, IShotReceiver
         return Vector3.ClampMagnitude(step,chaseSpeed*dt);
     }
 
+    bool AboveHead(float horizontalDistance, float allowance)
+    {
+        float feet = player.bounds.min.y - body.bounds.max.y;
+        float reach = body.bounds.extents.x + player.bounds.extents.x + allowance;
+        return feet >= -.53f && feet <= .18f && horizontalDistance <= Mathf.Min(hitRange,reach);
+    }
+
+    bool highStrike;
+
     void Update()
     {
         float dt=Time.deltaTime, now=Time.time;
@@ -318,6 +327,7 @@ public sealed class Penitent : MonoBehaviour, IShotReceiver
         bool seen=alive && Vector3.Distance(center,body.bounds.center)<sight*(hunting?1.3f:1f) &&
             (dist<4f || Vector3.Dot(transform.forward,dir)>=Mathf.Cos(fieldOfView*.5f*Mathf.Deg2Rad)) &&
             (Clear(center) || Clear(center+Vector3.up*player.bounds.extents.y*.8f));
+        bool overhead=seen && AboveHead(dist,0f);
         if(seen) {
             if(!tracking) nextPlan=0;
             if(!hunting || (now>=nextVoice && mode==Mode.Chase && dist>3f)) {
@@ -341,18 +351,27 @@ public sealed class Penitent : MonoBehaviour, IShotReceiver
         if(mode==Mode.Attack && swung && clock>=29f/30f) Set(Mode.Chase);
         if(mode==Mode.Idle || mode==Mode.Chase) {
             if(!hunting) mode=Mode.Idle;
-            else if(seen && dist<=startRange && Mathf.Abs(center.y-body.bounds.center.y)<1.25f &&
-                    now>=nextAttack && Vector3.Dot(transform.forward,dir)>.93f) {
-                Set(Mode.Attack);swung=false;locked=transform.forward;Play(warn,.78f);
+            else if(seen && dist<=startRange && now>=nextAttack &&
+                    (overhead || (Mathf.Abs(center.y-body.bounds.center.y)<1.25f &&
+                                  Vector3.Dot(transform.forward,dir)>.93f))) {
+                Set(Mode.Attack);swung=false;highStrike=false;locked=transform.forward;Play(warn,.78f);
                 nextAttack=now+1.03f;
                 flankUntil=nextPlan=0;
             } else move=Pursue(dt,seen,dir,dist);
         }
         if(mode==Mode.Attack) {
+            // Enter the contact phase quickly before the player slides out of reach.
+            // Reuse the current swing and its cooldown, including when landed on mid-attack.
+            if (overhead && !swung && !highStrike)
+            {
+                highStrike=true;
+                if (clock < .33f) Play(strike,.85f);
+                clock=Mathf.Max(clock,.40f);
+            }
             if(clock<.2f && seen) {Turn(dir,dt);locked=transform.forward;}
-            if(clock>=.33f && clock-dt<.33f) Play(strike,.85f);
+            if(!highStrike && clock>=.33f && clock-dt<.33f) Play(strike,.85f);
             float lunge=Mathf.Max(0,Mathf.Min(clock,.54f)-Mathf.Max(.33f,clock-dt));
-            move=locked*Mathf.Min(7.5f*lunge,Mathf.Max(0,Flat(remembered-transform.position).magnitude-1.12f));
+            if (!highStrike) move=locked*Mathf.Min(7.5f*lunge,Mathf.Max(0,Flat(remembered-transform.position).magnitude-1.12f));
         }
         if(body.isGrounded && gravity<0) gravity=-2;
         gravity=Mathf.Max(-30,gravity-24*dt);
@@ -360,9 +379,11 @@ public sealed class Penitent : MonoBehaviour, IShotReceiver
         if(mode==Mode.Attack && !swung && clock>=.50f) {
             swung=true;
             Vector3 offset=Flat(player.transform.position-transform.position);
-            if(victim && victim.Alive && offset.magnitude<=hitRange &&
-               Vector3.Dot(locked,offset.normalized)>.60f &&
-               Mathf.Abs(player.bounds.center.y-body.bounds.center.y)<1.18f && Clear(player.bounds.center)) {
+            bool frontal=Vector3.Dot(locked,offset.normalized)>.60f &&
+                         Mathf.Abs(player.bounds.center.y-body.bounds.center.y)<1.18f;
+            bool vertical=AboveHead(offset.magnitude,highStrike ? .23f : 0f);
+            if(alive && victim && victim.Alive && offset.magnitude<=hitRange &&
+               (frontal || vertical) && Clear(player.bounds.center)) {
                 victim.Hit(damage);
                 Play((contactIndex++&1)==0?contactA:contactB,contactVolume);
             }

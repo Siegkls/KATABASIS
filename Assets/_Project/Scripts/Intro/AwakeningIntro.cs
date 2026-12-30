@@ -116,6 +116,12 @@ public sealed class AwakeningIntro : MonoBehaviour
         started=true;
     }
 
+    // 50% keeps the level designer's mix. Only the music source is affected.
+    public void SetMusicVolume(float value)
+    {
+        if(levelMusicSource) levelMusicSource.volume=Mathf.Clamp01(musicVolume*2f*Mathf.Clamp01(value));
+    }
+
     void StartLevelMusic()
     {
         var clip=levelMusic ? levelMusic : Resources.Load<AudioClip>("KatMusic/Awakening");
@@ -124,8 +130,9 @@ public sealed class AwakeningIntro : MonoBehaviour
         UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(music,gameObject.scene);
         var source=music.AddComponent<AudioSource>();
         source.playOnAwake=false; source.spatialBlend=0f; source.loop=true;
-        source.volume=musicVolume; source.priority=80; source.bypassReverbZones=true;
+        source.priority=80; source.bypassReverbZones=true;
         source.clip=clip; levelMusicSource=source;
+        SetMusicVolume(PlayerPrefs.GetFloat("KatMusicVolume",.5f));
     }
 
     static float S(float x,float a,float b) => Mathf.SmoothStep(0,1,Mathf.InverseLerp(a,b,x));
